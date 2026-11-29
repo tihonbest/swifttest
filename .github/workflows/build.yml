@@ -12,6 +12,45 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Get whisper.cpp (v1.6.0, CPU only, without Metal)
+        run: |
+          git clone --depth 1 --branch v1.6.0 https://github.com/ggerganov/whisper.cpp.git whisper.cpp
+          cat > whisper.cpp/Package.swift << 'PKG'
+          // swift-tools-version:5.5
+          import PackageDescription
+          let package = Package(
+              name: "whisper",
+              platforms: [.iOS(.v14), .macOS(.v12)],
+              products: [.library(name: "whisper", targets: ["whisper"])],
+              targets: [
+                  .target(
+                      name: "whisper",
+                      path: ".",
+                      exclude: [
+                          "bindings", "cmake", "coreml", "examples", "extra", "models",
+                          "samples", "tests", "CMakeLists.txt", "Makefile",
+                          "ggml-cuda.cu", "ggml-cuda.h", "ggml-metal.m", "ggml-metal.metal"
+                      ],
+                      sources: ["ggml.c", "whisper.cpp", "ggml-alloc.c", "ggml-backend.c", "ggml-quants.c"],
+                      publicHeadersPath: "spm-headers",
+                      cSettings: [
+                          .unsafeFlags(["-Wno-shorten-64-to-32", "-O3", "-DNDEBUG"]),
+                          .define("GGML_USE_ACCELERATE")
+                      ],
+                      linkerSettings: [.linkedFramework("Accelerate")]
+                  )
+              ],
+              cxxLanguageStandard: .cxx11
+          )
+          PKG
+
+      - name: Download model (base, quantized)
+        run: |
+          mkdir -p Resources
+          curl -L --fail -o Resources/ggml-base-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
+          ls -l Resources
+
       - name: Generate Xcode project
         run: xcodegen generate
 
