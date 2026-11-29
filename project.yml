@@ -3,11 +3,17 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "15.0"
+packages:
+  whisper:
+    path: whisper.cpp
 targets:
   Demo:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, Resources]
+    dependencies:
+      - package: whisper
+        product: whisper
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.demo
@@ -22,7 +28,6 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSMicrophoneUsageDescription: Запись речи для расшифровки
-        NSSpeechRecognitionUsageDescription: Расшифровка записанной речи на устройстве
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes:
