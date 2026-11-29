@@ -16,7 +16,14 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: Демо
+        CFBundleDisplayName: Рекордер
+        CFBundleName: Рекордер
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: Запись речи для расшифровки
+        NSSpeechRecognitionUsageDescription: Расшифровка записанной речи на устройстве
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIBackgroundModes:
+          - audio
