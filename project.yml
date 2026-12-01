@@ -25,14 +25,18 @@ targets:
       properties:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
-        UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSMicrophoneUsageDescription: Запись речи для расшифровки
         NSFaceIDUsageDescription: Защита записей от посторонних
+        UIAppFonts:
+          - PT_Serif-Web-Regular.ttf
+          - PT_Serif-Web-Bold.ttf
+          - PT_Serif-Web-Italic.ttf
+          - PT_Serif-Web-BoldItalic.ttf
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes:
