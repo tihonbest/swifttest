@@ -51,6 +51,19 @@ jobs:
             https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
           ls -l Resources
 
+      - name: Download fonts (PT Serif)
+        continue-on-error: true
+        run: |
+          mkdir -p Resources/Fonts
+          for f in Regular Bold Italic BoldItalic; do
+            name="PT_Serif-Web-$f.ttf"
+            curl -L --fail -o "Resources/Fonts/$name" "https://github.com/google/fonts/raw/main/ofl/ptserif/$name" \
+              || curl -L --fail -o "Resources/Fonts/$name" "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ptserif/$name" \
+              || true
+          done
+          find Resources/Fonts -type f -size -20k -delete
+          ls -l Resources/Fonts
+
       - name: Make app icon
         continue-on-error: true
         run: |
@@ -61,21 +74,13 @@ jobs:
           guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                                     bytesPerRow: 0, space: cs,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
-          let c1 = CGColor(red: 0.06, green: 0.07, blue: 0.20, alpha: 1)
-          let c2 = CGColor(red: 0.50, green: 0.25, blue: 0.90, alpha: 1)
+          let c1 = CGColor(red: 0.76, green: 0.09, blue: 0.36, alpha: 1)
+          let c2 = CGColor(red: 0.76, green: 0.09, blue: 0.36, alpha: 1)
           let grad = CGGradient(colorsSpace: cs, colors: [c1, c2] as CFArray, locations: [0, 1])!
           ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [])
           let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
           let soft = CGColor(red: 1, green: 1, blue: 1, alpha: 0.45)
           ctx.setLineCap(.round)
-          ctx.setStrokeColor(soft)
-          ctx.setLineWidth(30)
-          for r in [270.0, 340.0] {
-              ctx.addArc(center: CGPoint(x: 512, y: 620), radius: CGFloat(r), startAngle: -0.5, endAngle: 0.5, clockwise: false)
-              ctx.strokePath()
-              ctx.addArc(center: CGPoint(x: 512, y: 620), radius: CGFloat(r), startAngle: CGFloat.pi - 0.5, endAngle: CGFloat.pi + 0.5, clockwise: false)
-              ctx.strokePath()
-          }
           ctx.setFillColor(white)
           ctx.addPath(CGPath(roundedRect: CGRect(x: 392, y: 430, width: 240, height: 380), cornerWidth: 120, cornerHeight: 120, transform: nil))
           ctx.fillPath()
