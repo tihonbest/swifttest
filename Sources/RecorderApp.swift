@@ -35,12 +35,22 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @State private var locked = UserDefaults.standard.bool(forKey: "lock")
     @State private var authing = false
+    @AppStorage("theme") private var theme = 0
+
+    private var scheme: ColorScheme? {
+        switch theme {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
 
     var body: some View {
         ZStack {
             RecorderView()
             if locked { LockView(unlock: unlock) }
         }
+        .preferredColorScheme(scheme)
         .onAppear { if locked { unlock() } }
         .onChange(of: phase) { p in
             if p == .background && UserDefaults.standard.bool(forKey: "lock") { locked = true }
@@ -153,6 +163,12 @@ enum Fmt {
         return f
     }()
 
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
     static let day: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
@@ -188,9 +204,12 @@ struct Meta: Codable {
     var segs: [Seg] = []
     var model = ""
     var proc = 0
+    var parts = 0
+    var live = false
+    var recovered = false
 
     enum CodingKeys: String, CodingKey {
-        case title, subject, favorite, duration, marks, segs, model, proc
+        case title, subject, favorite, duration, marks, segs, model, proc, parts, live, recovered
     }
 
     init() {}
@@ -205,6 +224,9 @@ struct Meta: Codable {
         segs = try c.decodeIfPresent([Seg].self, forKey: .segs) ?? []
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         proc = try c.decodeIfPresent(Int.self, forKey: .proc) ?? 0
+        parts = try c.decodeIfPresent(Int.self, forKey: .parts) ?? 0
+        live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
+        recovered = try c.decodeIfPresent(Bool.self, forKey: .recovered) ?? false
     }
 }
 
@@ -214,6 +236,7 @@ struct Rec: Identifiable {
     var hasAudio: Bool
     var seconds: Int
     var bytes: Int
+    var backupBytes: Int
     var text: String
     var done: Bool            // txt-файл существует
     var meta: Meta
@@ -241,6 +264,29 @@ enum Store {
     static func txt(_ id: String) -> URL { docs.appendingPathComponent(id + ".txt") }
     static func json(_ id: String) -> URL { metaDir.appendingPathComponent(id + ".json") }
 
+    // Резервные части длинных записей (не видны в приложении «Файлы»)
+    static var backupRoot: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let d = base.appendingPathComponent("Backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    static func backupDir(_ id: String) -> URL {
+        backupRoot.appendingPathComponent(id, isDirectory: true)
+    }
+
+    static func backupSize(_ id: String) -> Int {
+        let dir = backupDir(id)
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var total = 0
+        for f in files {
+            let a = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(f).path)
+            total += (a?[.size] as? NSNumber)?.intValue ?? 0
+        }
+        return total
+    }
+
     static func loadMeta(_ id: String) -> Meta {
         guard let d = try? Data(contentsOf: json(id)),
               let m = try? JSONDecoder().decode(Meta.self, from: d) else { return Meta() }
@@ -263,6 +309,8 @@ struct ModelInfo: Identifiable {
     let sizeMB: Int
     let note: String
     let bundled: Bool
+    var blockBelow: Double = 0
+    var warnBelow: Double = 0
 
     var url: URL {
         URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(file)")!
@@ -276,7 +324,11 @@ enum Models {
         ModelInfo(id: "base", title: "Base", file: "ggml-base-q5_1.bin", sizeMB: 57,
                   note: "Баланс скорости и качества (встроена)", bundled: true),
         ModelInfo(id: "small", title: "Small", file: "ggml-small-q5_1.bin", sizeMB: 181,
-                  note: "Лучше качество, но медленнее и тяжелее для памяти", bundled: false)
+                  note: "Лучше качество, но медленнее и тяжелее для памяти", bundled: false,
+                  warnBelow: 3),
+        ModelInfo(id: "medium", title: "Medium", file: "ggml-medium-q5_0.bin", sizeMB: 539,
+                  note: "Заметно точнее на русском, нужен телефон с большим объёмом памяти", bundled: false,
+                  blockBelow: 3.5, warnBelow: 5)
     ]
 
     static func info(_ id: String) -> ModelInfo {
@@ -411,7 +463,7 @@ final class WhisperEngine {
         loadedPath = path
     }
 
-    func transcribe(samples: [Float], language: String, offset: Double) -> [Seg] {
+    func transcribe(samples: [Float], language: String, offset: Double, threads: Int) -> [Seg] {
         guard let ctx = ctx else { return [] }
         var out: [Seg] = []
         language.withCString { lang in
@@ -422,7 +474,7 @@ final class WhisperEngine {
             params.print_special = false
             params.translate = false
             params.language = lang
-            params.n_threads = 2
+            params.n_threads = Int32(threads)
             params.no_context = true
             let rc = samples.withUnsafeBufferPointer { buf in
                 whisper_full(ctx, params, buf.baseAddress, Int32(buf.count))
@@ -446,6 +498,256 @@ final class WhisperEngine {
     }
 }
 
+// MARK: - Запись звука: непрерывный захват, резервные части, склейка
+
+enum WavTools {
+    static let settings: [String: Any] = [
+        AVFormatIDKey: Int(kAudioFormatLinearPCM),
+        AVSampleRateKey: 16000,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false
+    ]
+
+    // Чинит заголовок WAV, если приложение закрылось посреди записи
+    static func repair(_ url: URL) {
+        guard let h = try? FileHandle(forUpdating: url) else { return }
+        defer { try? h.close() }
+        let total = Int((try? h.seekToEnd()) ?? 0)
+        guard total > 44 else { return }
+        try? h.seek(toOffset: 0)
+        guard let head = try? h.read(upToCount: 512), head.count >= 44 else { return }
+        var off = 12
+        var dataPos = -1
+        var dataSize = 0
+        while off + 8 <= head.count {
+            let tag = String(decoding: head[off..<(off + 4)], as: UTF8.self)
+            let size = Int(head[off + 4]) | (Int(head[off + 5]) << 8) | (Int(head[off + 6]) << 16) | (Int(head[off + 7]) << 24)
+            if tag == "data" {
+                dataPos = off
+                dataSize = size
+                break
+            }
+            off += 8 + size + (size & 1)
+        }
+        guard dataPos >= 0 else { return }
+        let real = total - (dataPos + 8)
+        if dataSize == real { return }
+        func le(_ v: Int) -> Data {
+            var x = UInt32(truncatingIfNeeded: v)
+            return Data(bytes: &x, count: 4)
+        }
+        try? h.seek(toOffset: UInt64(dataPos + 4))
+        try? h.write(contentsOf: le(real))
+        try? h.seek(toOffset: 4)
+        try? h.write(contentsOf: le(total - 8))
+    }
+
+    // Склеивает части записи в один WAV
+    static func merge(_ parts: [URL], into out: URL) throws {
+        try? FileManager.default.removeItem(at: out)
+        let outFile = try AVAudioFile(forWriting: out, settings: settings)
+        for p in parts {
+            repair(p)
+            guard let f = try? AVAudioFile(forReading: p) else { continue }
+            guard f.processingFormat.sampleRate == 16000, f.processingFormat.channelCount == 1 else { continue }
+            guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 16000 * 30) else { continue }
+            var finished = false
+            while !finished && f.framePosition < f.length {
+                try autoreleasepool {
+                    try f.read(into: buf)
+                    if buf.frameLength == 0 {
+                        finished = true
+                        return
+                    }
+                    try outFile.write(from: buf)
+                }
+            }
+        }
+        if outFile.length == 0 {
+            throw NSError(domain: "wav", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось склеить части"])
+        }
+    }
+}
+
+final class Capture {
+    private let engine = AVAudioEngine()
+    private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
+                                       channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?
+    private let q = DispatchQueue(label: "capture.proc")
+
+    private let dir: URL
+    private let partFrames: Int
+    private let live: Bool
+
+    // всё ниже изменяется только в очереди q
+    private var file: AVAudioFile?
+    private var partIndex = 0
+    private var framesInPart = 0
+    private var totalFrames = 0
+    private var parts: [URL] = []
+    private var pending: [Float] = []
+    private var pendingStart = 0
+    private var silentRun = 0
+
+    var onLevel: ((Float, Double) -> Void)?
+    var onChunk: (([Float], Double) -> Void)?
+
+    private var configObserver: NSObjectProtocol?
+
+    init(dir: URL, partSeconds: Int, live: Bool) {
+        self.dir = dir
+        self.partFrames = partSeconds * 16000
+        self.live = live
+    }
+
+    deinit {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
+    var seconds: Double {
+        q.sync { Double(totalFrames) / 16000.0 }
+    }
+
+    func start() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        try s.setActive(true)
+        try q.sync { try openPart() }
+        try startEngine()
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            // смена микрофона (наушники, bluetooth): переустанавливаем захват
+            guard let self = self else { return }
+            try? self.startEngine()
+        }
+    }
+
+    private func startEngine() throws {
+        let input = engine.inputNode
+        let inFmt = input.outputFormat(forBus: 0)
+        guard inFmt.sampleRate > 0, let conv = AVAudioConverter(from: inFmt, to: target) else {
+            throw NSError(domain: "capture", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Микрофон недоступен"])
+        }
+        converter = conv
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 4096, format: inFmt) { [weak self] buf, _ in
+            self?.process(buf)
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func process(_ buf: AVAudioPCMBuffer) {
+        guard let conv = converter else { return }
+        let ratio = target.sampleRate / buf.format.sampleRate
+        let cap = AVAudioFrameCount(Double(buf.frameLength) * ratio) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return }
+        var err: NSError?
+        var supplied = false
+        conv.convert(to: out, error: &err) { _, status in
+            if supplied {
+                status.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            status.pointee = .haveData
+            return buf
+        }
+        if err != nil || out.frameLength == 0 { return }
+        q.async { self.handle(out) }
+    }
+
+    private func handle(_ out: AVAudioPCMBuffer) {
+        let n = Int(out.frameLength)
+        guard let ch = out.floatChannelData?[0] else { return }
+
+        if let f = file {
+            try? f.write(from: out)
+        }
+        framesInPart += n
+        totalFrames += n
+
+        var sum: Float = 0
+        var i = 0
+        while i < n {
+            let v = ch[i]
+            sum += v * v
+            i += 1
+        }
+        let rms = sqrt(sum / Float(max(1, n)))
+        onLevel?(rms, Double(totalFrames) / 16000.0)
+
+        if live {
+            pending.append(contentsOf: UnsafeBufferPointer(start: ch, count: n))
+            if rms < 0.012 { silentRun += n } else { silentRun = 0 }
+            let secs = pending.count / 16000
+            // режем по паузе в речи, но не реже чем раз в 25 секунд
+            if (secs >= 8 && silentRun >= 9600) || secs >= 25 {
+                emitPending()
+            }
+        }
+
+        if framesInPart >= partFrames {
+            try? openPart()
+        }
+    }
+
+    private func emitPending() {
+        guard !pending.isEmpty else { return }
+        let samples = pending
+        let start = Double(pendingStart) / 16000.0
+        pendingStart += pending.count
+        pending.removeAll(keepingCapacity: true)
+        silentRun = 0
+        onChunk?(samples, start)
+    }
+
+    // новая резервная часть: переключение без потери звука
+    private func openPart() throws {
+        file = nil
+        partIndex += 1
+        let url = dir.appendingPathComponent(String(format: "part-%03d.wav", partIndex))
+        file = try AVAudioFile(forWriting: url, settings: WavTools.settings)
+        parts.append(url)
+        framesInPart = 0
+    }
+
+    func pause() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        q.sync {
+            if live { emitPending() }
+            file = nil
+        }
+    }
+
+    func resume() throws {
+        try AVAudioSession.sharedInstance().setActive(true)
+        try q.sync { try openPart() }
+        try startEngine()
+    }
+
+    func stop() -> [URL] {
+        if let o = configObserver {
+            NotificationCenter.default.removeObserver(o)
+            configObserver = nil
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        var result: [URL] = []
+        q.sync {
+            if live { emitPending() }
+            file = nil
+            result = parts
+        }
+        return result
+    }
+}
+
 // MARK: - Главный объект: запись, очередь, воспроизведение
 
 final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -466,18 +768,27 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var audioBytes: Int64 = 0
     @Published var levels: [CGFloat] = []
     @Published var paused = false
+    @Published var battery = -1
+    @Published var finishing = false
+    @Published var liveText = ""
+    @Published var liveNote = ""
 
-    private var rec: AVAudioRecorder?
+    private var capture: Capture?
     private var player: AVAudioPlayer?
-    private var meterTimer: Timer?
     private var playTimer: Timer?
-    private var currentID = ""
-    private var sessionIDs: [String] = []
-    private var chunkMarks: [Double] = []
-    private var baseElapsed = 0.0
+    private var sessionID = ""
+    private var markList: [Double] = []
     private var queue: [String] = []
+
+    // расшифровка на лету
+    private let liveQueue = DispatchQueue(label: "live.transcribe", qos: .userInitiated)
+    private var liveActive = false
+    private var liveAbandoned = false
+    private var liveSegs: [Seg] = []
+    private var liveBacklog = 0
     private var phraseShift = 0
     private let engine = WhisperEngine()
+    private var tickCount = 0
 
     // Настройки (те же ключи, что в экране настроек)
     private var ud: UserDefaults { UserDefaults.standard }
@@ -490,6 +801,22 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var autoTranscribe: Bool { ud.object(forKey: "auto") as? Bool ?? true }
     var haptics: Bool { ud.object(forKey: "haptics") as? Bool ?? true }
     var tsInTxt: Bool { ud.bool(forKey: "tsInTxt") }
+    var threads: Int {
+        let v = ud.integer(forKey: "threads")
+        if v > 0 { return v }
+        return ProcessInfo.processInfo.activeProcessorCount >= 6 ? 4 : 2
+    }
+    var keepAwake: Bool { ud.object(forKey: "keepAwake") as? Bool ?? true }
+    var notifyOn: Bool { ud.object(forKey: "notifyOn") as? Bool ?? true }
+    var onlyCharging: Bool { ud.bool(forKey: "onlyCharging") }
+    var lowBatteryStop: Bool { ud.object(forKey: "lowBatStop") as? Bool ?? true }
+    var autoTitle: Bool { ud.object(forKey: "autoTitle") as? Bool ?? true }
+    var cleanDays: Int { ud.integer(forKey: "cleanDays") }
+
+    private var isCharging: Bool {
+        let st = UIDevice.current.batteryState
+        return st == .charging || st == .full
+    }
 
     var busy: Bool { busyID != nil }
 
@@ -502,7 +829,17 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         saved = ud.stringArray(forKey: "savedPhrases") ?? []
         NotificationCenter.default.addObserver(self, selector: #selector(onInterruption(_:)),
                                                name: AVAudioSession.interruptionNotification, object: nil)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        NotificationCenter.default.addObserver(self, selector: #selector(onBattery),
+                                               name: UIDevice.batteryStateDidChangeNotification, object: nil)
         reload()
+        autoClean()
+        recoverSessions()
+        purgeBackups()
+    }
+
+    @objc private func onBattery() {
+        DispatchQueue.main.async { self.pump() }
     }
 
     private func tap(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .medium) {
@@ -540,7 +877,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             text = (try? String(contentsOf: Store.txt(id), encoding: .utf8)) ?? ""
         }
         return Rec(id: id, date: Fmt.file.date(from: id), hasAudio: hasAudio, seconds: secs,
-                   bytes: size, text: text, done: hasTxt, meta: meta)
+                   bytes: size, backupBytes: Store.backupSize(id), text: text, done: hasTxt, meta: meta)
     }
 
     func updateMeta(_ id: String, _ f: (inout Meta) -> Void) {
@@ -604,11 +941,19 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     // MARK: Запись
 
+    var liveEnabled: Bool { ud.bool(forKey: "liveOn") }
+    var backupDays: Int { ud.object(forKey: "backupDays") as? Int ?? 7 }
+
+    private var effectiveModel: String {
+        ModelStore.shared.path(for: modelID) != nil ? modelID : "base"
+    }
+
     func toggle() {
         if isRecording { stopSession() } else { requestStart() }
     }
 
     private func requestStart() {
+        if finishing || busy { return }
         AVAudioSession.sharedInstance().requestRecordPermission { ok in
             DispatchQueue.main.async {
                 if ok { self.beginSession() } else { self.status = "Нет доступа к микрофону" }
@@ -618,135 +963,348 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func beginSession() {
         stopPlay()
-        sessionIDs = []
-        baseElapsed = 0
-        elapsed = 0
+        markList = []
         markCount = 0
+        elapsed = 0
         level = 0
         levels = []
-        if startChunk() {
-            isRecording = true
-            status = "Идёт запись…"
-            tap(.heavy)
-            startMeter()
-        }
-    }
+        liveText = ""
+        liveNote = ""
+        tickCount = 0
+        battery = UIDevice.current.batteryLevel < 0 ? -1 : Int(UIDevice.current.batteryLevel * 100)
 
-    private func startChunk() -> Bool {
-        do {
-            let s = AVAudioSession.sharedInstance()
-            try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-            try s.setActive(true)
-            let id = Fmt.file.string(from: Date())
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatLinearPCM),
-                AVSampleRateKey: 16000,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false
-            ]
-            let r = try AVAudioRecorder(url: Store.wav(id), settings: settings)
-            r.isMeteringEnabled = true
-            guard r.record() else {
-                status = "Не удалось начать запись"
-                return false
+        let id = Fmt.file.string(from: Date())
+        let dir = Store.backupDir(id)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // Расшифровка на лету включается только если телефон успевает за речью
+        var live = liveEnabled
+        if live {
+            let known = ud.double(forKey: "rtfLive_\(effectiveModel)")
+            if known > 0.85 {
+                live = false
+                liveNote = "Эта модель не успевает за речью на этом телефоне: расшифровка на лету отключена"
             }
-            rec = r
-            currentID = id
-            chunkMarks = []
-            return true
+        }
+
+        let cap = Capture(dir: dir, partSeconds: chunkMinutes * 60, live: live)
+        cap.onLevel = { [weak self] rms, secs in
+            DispatchQueue.main.async { self?.handleLevel(rms, secs) }
+        }
+        cap.onChunk = { [weak self] samples, start in
+            DispatchQueue.main.async { self?.enqueueLive(samples, start) }
+        }
+        do {
+            try cap.start()
         } catch {
             status = "Ошибка записи: \(error.localizedDescription)"
-            return false
+            try? FileManager.default.removeItem(at: dir)
+            return
+        }
+        capture = cap
+        sessionID = id
+        liveActive = live
+        liveAbandoned = false
+        liveSegs = []
+        liveBacklog = 0
+        isRecording = true
+        status = live ? "Идёт запись и расшифровка…" : "Идёт запись…"
+        tap(.heavy)
+
+        if live {
+            // заранее загружаем модель, чтобы первый кусок не ждал
+            if let path = ModelStore.shared.path(for: effectiveModel) {
+                liveQueue.async { try? self.engine.load(path: path) }
+            }
         }
     }
 
-    private func finalizeChunk() {
-        guard let r = rec else { return }
-        let d = r.currentTime
-        r.stop()
-        rec = nil
-        var m = Store.loadMeta(currentID)
-        m.duration = d
-        m.marks = chunkMarks
-        Store.saveMeta(currentID, m)
-        baseElapsed += d
-        chunkMarks = []
-        sessionIDs.append(currentID)
-    }
-
-    private func startMeter() {
-        meterTimer?.invalidate()
-        let t = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            self?.tick()
-        }
-        RunLoop.main.add(t, forMode: .common)
-        meterTimer = t
-    }
-
-    private func tick() {
-        guard let r = rec, r.isRecording else { return }
-        r.updateMeters()
-        let db = r.averagePower(forChannel: 0)
+    private func handleLevel(_ rms: Float, _ secs: Double) {
+        guard isRecording else { return }
+        let db = 20 * log10(max(rms, 0.00001))
         level = CGFloat(max(0, min(1, (db + 55) / 55)))
         levels.append(level)
         if levels.count > 40 { levels.removeFirst() }
-        elapsed = Int(baseElapsed + r.currentTime)
-        if r.currentTime >= Double(chunkMinutes * 60) { roll() }
+        elapsed = Int(secs)
+        tickCount += 1
+        if tickCount % 120 == 1 { checkBattery() }
     }
 
-    // Автоматическая нарезка: закрываем файл и сразу открываем новый
-    private func roll() {
-        finalizeChunk()
-        if !startChunk() { stopSession() }
-        reload()
+    private func checkBattery() {
+        let d = UIDevice.current
+        battery = d.batteryLevel < 0 ? -1 : Int(d.batteryLevel * 100)
+        if lowBatteryStop && d.batteryLevel >= 0 && d.batteryLevel <= 0.05 && !isCharging {
+            stopSession()
+            status = "Запись сохранена и остановлена: заряд почти закончился"
+        }
     }
 
     func addMark() {
-        guard let r = rec else { return }
-        chunkMarks.append(r.currentTime)
-        markCount += 1
+        guard let cap = capture else { return }
+        markList.append(cap.seconds)
+        markCount = markList.count
         tap(.light)
     }
 
     func stopSession() {
-        finalizeChunk()
-        meterTimer?.invalidate()
-        meterTimer = nil
+        guard let cap = capture else { return }
+        let parts = cap.stop()
+        let total = cap.seconds
+        capture = nil
         isRecording = false
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         tap(.medium)
-        reload()
-        if autoTranscribe {
-            for id in sessionIDs { enqueueOnly(id) }
-        }
-        if queue.isEmpty {
-            status = "Запись сохранена"
-        } else {
-            pump()
-        }
+        finishSession(sessionID, parts: parts, total: total)
     }
 
     @objc private func onInterruption(_ n: Notification) {
         guard let v = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: v) else { return }
         DispatchQueue.main.async {
+            guard self.isRecording, let cap = self.capture else { return }
             if type == .began {
-                if self.isRecording && self.rec != nil {
-                    self.finalizeChunk()
-                    self.reload()
-                    self.status = "Запись прервана (звонок или будильник)…"
-                }
-            } else if self.isRecording && self.rec == nil {
-                if self.startChunk() {
+                cap.pause()
+                self.status = "Запись прервана (звонок или будильник)…"
+            } else {
+                do {
+                    try cap.resume()
                     self.status = "Запись продолжена"
-                } else {
+                } catch {
                     self.stopSession()
                 }
             }
         }
+    }
+
+    // MARK: Завершение записи: склейка частей, резервные копии
+
+    private func finishSession(_ id: String, parts: [URL], total: Double) {
+        let dir = Store.backupDir(id)
+        if parts.isEmpty {
+            try? FileManager.default.removeItem(at: dir)
+            liveActive = false
+            status = "Запись пустая"
+            return
+        }
+        finishing = true
+        status = "Сохранение записи…"
+        let marks = markList
+        let usedLive = liveActive
+        let dest = Store.wav(id)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var ok = true
+            if parts.count == 1 {
+                WavTools.repair(parts[0])
+                try? FileManager.default.removeItem(at: dest)
+                do {
+                    try FileManager.default.moveItem(at: parts[0], to: dest)
+                } catch {
+                    ok = false
+                }
+            } else {
+                do {
+                    try WavTools.merge(parts, into: dest)
+                } catch {
+                    ok = false
+                }
+            }
+            if ok {
+                var m = Store.loadMeta(id)
+                m.duration = total
+                m.marks = marks
+                m.parts = parts.count
+                Store.saveMeta(id, m)
+            } else {
+                try? FileManager.default.removeItem(at: dest)
+            }
+            DispatchQueue.main.async {
+                self.afterMerge(id, ok: ok, live: usedLive, partsCount: parts.count)
+            }
+        }
+    }
+
+    private func afterMerge(_ id: String, ok: Bool, live: Bool, partsCount: Int) {
+        if !ok {
+            finishing = false
+            liveActive = false
+            status = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
+            return
+        }
+        if partsCount <= 1 {
+            try? FileManager.default.removeItem(at: Store.backupDir(id))
+        }
+        reload()
+        status = live ? "Дорасшифровка…" : "Сохранение…"
+        // ждём, пока закончатся все куски, которые ещё расшифровываются на лету
+        liveQueue.async {
+            DispatchQueue.main.async {
+                self.settle(id, useLive: live && !self.liveAbandoned, partsCount: partsCount)
+            }
+        }
+    }
+
+    private func settle(_ id: String, useLive: Bool, partsCount: Int) {
+        if useLive {
+            let segs = liveSegs.sorted { $0.t < $1.t }
+            var m = Store.loadMeta(id)
+            m.segs = segs
+            m.model = effectiveModel
+            m.live = true
+            if autoTitle && m.title.isEmpty, let first = segs.first {
+                m.title = Recorder.makeTitle(first.s)
+            }
+            Store.saveMeta(id, m)
+            try? Recorder.render(segs, ts: tsInTxt).write(to: Store.txt(id), atomically: true, encoding: .utf8)
+            liveSegs = []
+            liveActive = false
+            finishing = false
+            if backupDays == 0 && partsCount > 1 {
+                try? FileManager.default.removeItem(at: Store.backupDir(id))
+            }
+            reload()
+            status = "Готово"
+            notifyDone(id)
+            pump()
+        } else {
+            liveSegs = []
+            liveActive = false
+            finishing = false
+            if backupDays == 0 && partsCount > 1 {
+                try? FileManager.default.removeItem(at: Store.backupDir(id))
+            }
+            if autoTranscribe { enqueueOnly(id) }
+            reload()
+            if queue.isEmpty {
+                status = "Запись сохранена"
+            } else {
+                pump()
+            }
+        }
+    }
+
+    // MARK: Расшифровка на лету
+
+    private func enqueueLive(_ samples: [Float], _ start: Double) {
+        guard isRecording || finishing, liveActive, !liveAbandoned else { return }
+
+        // тишину не расшифровываем: модель начинает выдумывать слова
+        var sum: Float = 0
+        for v in samples { sum += v * v }
+        let rms = sqrt(sum / Float(max(1, samples.count)))
+        if rms < 0.004 { return }
+
+        liveBacklog += 1
+        if liveBacklog > 4 {
+            // телефон не успевает: останавливаем расшифровку на лету, дорасшифруем после записи
+            liveAbandoned = true
+            liveActive = false
+            liveNote = "Не успеваю за речью: расшифрую после записи"
+            liveBacklog -= 1
+            return
+        }
+
+        guard let path = ModelStore.shared.path(for: effectiveModel) else {
+            liveBacklog -= 1
+            return
+        }
+        let lang = language
+        let th = max(1, threads - 1)
+        let audioSeconds = Double(samples.count) / 16000.0
+
+        liveQueue.async {
+            if !self.liveActive {
+                DispatchQueue.main.async { self.liveBacklog -= 1 }
+                return
+            }
+            let t0 = Date()
+            var segs: [Seg] = []
+            do {
+                try self.engine.load(path: path)
+                segs = self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
+            } catch {}
+            let spent = Date().timeIntervalSince(t0)
+            DispatchQueue.main.async {
+                self.liveBacklog -= 1
+                self.liveSegs.append(contentsOf: segs)
+                self.updateLiveText()
+                self.recordSpeed(spent / max(0.1, audioSeconds))
+            }
+        }
+    }
+
+    private func updateLiveText() {
+        let last = liveSegs.sorted { $0.t < $1.t }.suffix(5).map { $0.s }
+        liveText = last.joined(separator: " ")
+    }
+
+    private func recordSpeed(_ rtf: Double) {
+        let key = "rtfLive_\(effectiveModel)"
+        let old = ud.double(forKey: key)
+        ud.set(old == 0 ? rtf : old * 0.6 + rtf * 0.4, forKey: key)
+    }
+
+    // MARK: Восстановление после сбоя и чистка резервных копий
+
+    func recoverSessions() {
+        let dirs = (try? FileManager.default.contentsOfDirectory(atPath: Store.backupRoot.path)) ?? []
+        let todo = dirs.filter { !FileManager.default.fileExists(atPath: Store.wav($0).path) }
+        if todo.isEmpty { return }
+        status = "Восстанавливаю записи…"
+        DispatchQueue.global(qos: .utility).async {
+            var recovered: [String] = []
+            for id in todo {
+                let dir = Store.backupDir(id)
+                let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+                    .filter { $0.hasPrefix("part-") && $0.hasSuffix(".wav") }
+                    .sorted()
+                if files.isEmpty {
+                    try? FileManager.default.removeItem(at: dir)
+                    continue
+                }
+                let urls = files.map { dir.appendingPathComponent($0) }
+                do {
+                    try WavTools.merge(urls, into: Store.wav(id))
+                    var m = Store.loadMeta(id)
+                    if let f = try? AVAudioFile(forReading: Store.wav(id)) {
+                        m.duration = Double(f.length) / 16000.0
+                    }
+                    m.parts = urls.count
+                    m.recovered = true
+                    Store.saveMeta(id, m)
+                    recovered.append(id)
+                } catch {
+                    try? FileManager.default.removeItem(at: Store.wav(id))
+                }
+            }
+            DispatchQueue.main.async {
+                self.reload()
+                if self.autoTranscribe {
+                    for id in recovered { self.enqueueOnly(id) }
+                }
+                self.status = recovered.isEmpty ? "Готов к записи" : "Восстановлено записей: \(recovered.count)"
+                self.pump()
+            }
+        }
+    }
+
+    func purgeBackups() {
+        let days = backupDays
+        if days <= 0 { return }
+        let limit = Date().addingTimeInterval(-Double(days) * 86400)
+        let dirs = (try? FileManager.default.contentsOfDirectory(atPath: Store.backupRoot.path)) ?? []
+        for d in dirs {
+            if !FileManager.default.fileExists(atPath: Store.wav(d).path) { continue }
+            if let date = Fmt.file.date(from: d), date < limit {
+                try? FileManager.default.removeItem(at: Store.backupDir(d))
+            }
+        }
+    }
+
+    func deleteBackups(_ id: String) {
+        try? FileManager.default.removeItem(at: Store.backupDir(id))
+        reload()
     }
 
     // MARK: Очередь расшифровки
@@ -767,7 +1325,12 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func pump() {
-        guard busyID == nil, !isRecording else { return }
+        guard busyID == nil, !isRecording, !finishing else { return }
+        if onlyCharging && !queue.isEmpty && !isCharging {
+            status = "Ждёт зарядки…"
+            queueCount = queue.count
+            return
+        }
         while !queue.isEmpty {
             let id = queue.removeFirst()
             queueCount = queue.count
@@ -790,13 +1353,17 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         busyID = id
         progress = 0
         status = "Загрузка модели…"
-        UIApplication.shared.isIdleTimerDisabled = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UIApplication.shared.isIdleTimerDisabled = keepAwake
+        if notifyOn {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
 
         let mid = ModelStore.shared.path(for: modelID) != nil ? modelID : "base"
         let path = ModelStore.shared.path(for: mid)
         let lang = language
         let ts = tsInTxt
+        let th = threads
+        let at = autoTitle
         let wav = Store.wav(id)
         let txt = Store.txt(id)
 
@@ -831,7 +1398,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let samples = Array(UnsafeBufferPointer(start: buf.floatChannelData![0],
                                                                 count: Int(buf.frameLength)))
                         let part = self.engine.transcribe(samples: samples, language: lang,
-                                                          offset: Double(startFrame) / 16000.0)
+                                                          offset: Double(startFrame) / 16000.0, threads: th)
                         segs.append(contentsOf: part)
 
                         try? Recorder.render(segs, ts: ts).write(to: txt, atomically: true, encoding: .utf8)
@@ -862,6 +1429,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if failed == nil {
                 var m = Store.loadMeta(id)
                 m.proc = sec
+                if at && m.title.isEmpty, let first = segs.first {
+                    m.title = Recorder.makeTitle(first.s)
+                }
                 Store.saveMeta(id, m)
             }
             DispatchQueue.main.async {
@@ -881,6 +1451,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func notifyDone(_ id: String) {
+        guard notifyOn else { return }
         let c = UNMutableNotificationContent()
         c.title = "Расшифровка готова"
         if let d = Fmt.file.date(from: id) {
@@ -998,6 +1569,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         try? FileManager.default.removeItem(at: Store.wav(id))
         try? FileManager.default.removeItem(at: Store.txt(id))
         try? FileManager.default.removeItem(at: Store.json(id))
+        try? FileManager.default.removeItem(at: Store.backupDir(id))
         status = "Запись удалена"
         reload()
     }
@@ -1006,6 +1578,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard busyID != id else { return }
         if playingID == id { stopPlay() }
         try? FileManager.default.removeItem(at: Store.wav(id))
+        try? FileManager.default.removeItem(at: Store.backupDir(id))
         status = "Аудио удалено, текст сохранён"
         reload()
     }
@@ -1015,10 +1588,72 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for r in recs where r.hasAudio && r.done && busyID != r.id {
             if playingID == r.id { stopPlay() }
             try? FileManager.default.removeItem(at: Store.wav(r.id))
+            try? FileManager.default.removeItem(at: Store.backupDir(r.id))
             n += 1
         }
         reload()
         return n
+    }
+
+    static func makeTitle(_ s: String) -> String {
+        let words = s.split(separator: " ").prefix(6).map { String($0) }
+        var t = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;…—- "))
+        if let f = t.first {
+            t = String(f).uppercased() + String(t.dropFirst())
+        }
+        return t
+    }
+
+    static func srtTime(_ t: Double) -> String {
+        let ms = Int((t * 1000).rounded())
+        return String(format: "%02d:%02d:%02d,%03d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
+    }
+
+    func exportFile(_ id: String, format: String) -> URL? {
+        guard let rec = recs.first(where: { $0.id == id }) else { return nil }
+        let segs = rec.meta.segs
+        var out = ""
+        var ext = format
+        switch format {
+        case "srt":
+            for (i, sg) in segs.enumerated() {
+                let end = i + 1 < segs.count ? segs[i + 1].t : sg.t + 3
+                out += "\(i + 1)\n\(Recorder.srtTime(sg.t)) --> \(Recorder.srtTime(end))\n\(sg.s)\n\n"
+            }
+        case "md":
+            out = "# \(rec.title)\n\n"
+            if segs.isEmpty {
+                out += rec.text + "\n"
+            } else {
+                for sg in segs { out += "**\(Fmt.duration(Int(sg.t)))** \(sg.s)\n\n" }
+            }
+        default:
+            ext = "txt"
+            out = segs.isEmpty ? rec.text : Recorder.render(segs, ts: tsInTxt)
+        }
+        if out.isEmpty { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(id + "." + ext)
+        do {
+            try out.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func autoClean() {
+        let days = cleanDays
+        guard days > 0 else { return }
+        let limit = Date().addingTimeInterval(-Double(days) * 86400)
+        var changed = false
+        for r in recs where r.hasAudio && r.done && busyID != r.id {
+            if let d = r.date, d < limit {
+                try? FileManager.default.removeItem(at: Store.wav(r.id))
+                try? FileManager.default.removeItem(at: Store.backupDir(r.id))
+                changed = true
+            }
+        }
+        if changed { reload() }
     }
 
     func exportAll() -> URL? {
@@ -1053,9 +1688,34 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+struct ShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct DayGroup: Identifiable {
     let id: String
     var items: [Rec]
+}
+
+// Эффект «стопки» для длинных записей из нескольких частей
+struct StackBack: View {
+    let show: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Theme.line)
+                .frame(height: 4)
+                .padding(.horizontal, 22)
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Theme.line.opacity(0.7))
+                .frame(height: 4)
+                .padding(.horizontal, 11)
+                .offset(y: -5)
+        }
+        .opacity(show ? 1 : 0)
+    }
 }
 
 struct RecRow: View {
@@ -1064,8 +1724,11 @@ struct RecRow: View {
     let progress: Double
 
     private var subtitle: String {
-        var parts = [Fmt.duration(item.seconds)]
+        var parts: [String] = []
+        if let d = item.date { parts.append(Fmt.time.string(from: d)) }
+        parts.append(Fmt.duration(item.seconds))
         if !item.meta.subject.isEmpty { parts.append(item.meta.subject) }
+        if item.meta.parts > 1 { parts.append("частей: \(item.meta.parts)") }
         if !item.hasAudio { parts.append("без аудио") }
         return parts.joined(separator: " · ")
     }
@@ -1101,6 +1764,8 @@ struct RecRow: View {
             }
         }
         .padding(.vertical, 6)
+        .padding(.bottom, item.meta.parts > 1 ? 12 : 0)
+        .background(StackBack(show: item.meta.parts > 1))
     }
 }
 
@@ -1113,6 +1778,7 @@ struct RecorderView: View {
     @State private var showSettings = false
     @State private var onlyFav = false
     @State private var subjectFilter = ""
+    @State private var started = false
 
     private var filtered: [Rec] {
         r.recs.filter { rec in
@@ -1236,6 +1902,15 @@ struct RecorderView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .onAppear {
+            if !started {
+                started = true
+                let ud = UserDefaults.standard
+                if ud.bool(forKey: "autoStart") && !ud.bool(forKey: "lock") && !r.isRecording {
+                    r.toggle()
+                }
+            }
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(r: r)
         }
@@ -1271,8 +1946,8 @@ struct RecorderView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(r.busy)
-        .opacity(r.busy ? 0.4 : 1)
+        .disabled(r.busy || r.finishing)
+        .opacity(r.busy || r.finishing ? 0.4 : 1)
         .padding(.bottom, 16)
     }
 
@@ -1371,6 +2046,25 @@ struct RecordingView: View {
                     .font(.system(size: 68, weight: .light).monospacedDigit())
                     .foregroundColor(Theme.text)
                 waveform
+                if r.battery >= 0 {
+                    Text("Заряд \(r.battery)%")
+                        .font(.footnote)
+                        .foregroundColor(r.battery <= 15 ? Theme.accent : Theme.muted)
+                }
+                if !r.liveText.isEmpty {
+                    Text(r.liveText)
+                        .font(Theme.serif(17))
+                        .foregroundColor(Theme.text)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(6)
+                        .padding(.horizontal, 24)
+                } else if !r.liveNote.isEmpty {
+                    Text(r.liveNote)
+                        .font(.footnote)
+                        .foregroundColor(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
                 Spacer()
                 HStack(spacing: 44) {
                     markButton
@@ -1433,10 +2127,12 @@ struct RecordingView: View {
 struct DetailView: View {
     @ObservedObject var r: Recorder
     let id: String
-    @State private var showShare = false
+    @State private var shareItem: ShareItem? = nil
     @State private var confirmDelete = false
     @State private var confirmAudio = false
     @State private var showRename = false
+    @State private var confirmBackups = false
+    @AppStorage("textSize") private var textSize = 18
     @Environment(\.presentationMode) private var presentation
 
     private var item: Rec? { r.recs.first(where: { $0.id == id }) }
@@ -1453,6 +2149,7 @@ struct DetailView: View {
                         Text(metaLine(item))
                             .font(.footnote)
                             .foregroundColor(Theme.muted)
+                        backupsRow(item)
                         marksRow(item)
                         if r.busyID == id {
                             ProgressView(value: r.progress).tint(Theme.accent)
@@ -1486,10 +2183,12 @@ struct DetailView: View {
                     }
                     .disabled((item?.text ?? "").isEmpty)
 
-                    Button {
-                        showShare = true
+                    Menu {
+                        Button("Текст (.txt)") { share("txt") }
+                        Button("Субтитры (.srt)") { share("srt") }
+                        Button("Markdown (.md)") { share("md") }
                     } label: {
-                        Label("Поделиться файлом .txt", systemImage: "square.and.arrow.up")
+                        Label("Поделиться…", systemImage: "square.and.arrow.up")
                     }
                     .disabled(!(item?.done ?? false))
 
@@ -1524,8 +2223,8 @@ struct DetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showShare) {
-            ShareSheet(items: [Store.txt(id)])
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showRename) {
             RenameSheet(title: item?.meta.title ?? "", subject: item?.meta.subject ?? "",
@@ -1535,6 +2234,12 @@ struct DetailView: View {
                     $0.subject = s
                 }
             }
+        }
+        .alert("Удалить резервные части?", isPresented: $confirmBackups) {
+            Button("Удалить", role: .destructive) { r.deleteBackups(id) }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Основная запись останется. Удалятся только копии частей, которые нужны для восстановления при сбое.")
         }
         .alert("Удалить запись?", isPresented: $confirmDelete) {
             Button("Удалить", role: .destructive) {
@@ -1553,13 +2258,47 @@ struct DetailView: View {
         }
     }
 
+    private func share(_ format: String) {
+        if let u = r.exportFile(id, format: format) {
+            shareItem = ShareItem(url: u)
+        }
+    }
+
     private func metaLine(_ item: Rec) -> String {
         var parts: [String] = []
         if !item.meta.title.isEmpty, let d = item.date { parts.append(Fmt.title.string(from: d)) }
         parts.append(Fmt.duration(item.seconds))
         if !item.meta.subject.isEmpty { parts.append(item.meta.subject) }
+        if item.meta.parts > 1 { parts.append("частей: \(item.meta.parts)") }
+        if item.meta.live { parts.append("на лету") }
+        if item.meta.recovered { parts.append("восстановлено") }
+        let words = item.text.split(separator: " ").count
+        if words > 0 { parts.append("слов: \(words)") }
         if !item.meta.model.isEmpty { parts.append("модель \(item.meta.model)") }
         return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func backupsRow(_ item: Rec) -> some View {
+        if item.backupBytes > 0 {
+            HStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up")
+                    .foregroundColor(Theme.accent)
+                Text("Резервные части: \(item.meta.parts) · \(Fmt.bytes(Int64(item.backupBytes)))")
+                    .font(.footnote)
+                    .foregroundColor(Theme.muted)
+                Spacer()
+                Button {
+                    confirmBackups = true
+                } label: {
+                    Text("Удалить")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Theme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.accentSoft))
+        }
     }
 
     @ViewBuilder private func marksRow(_ item: Rec) -> some View {
@@ -1608,7 +2347,7 @@ struct DetailView: View {
                 }
             } else {
                 Text(item.text)
-                    .font(Theme.serif(18))
+                    .font(Theme.serif(CGFloat(textSize)))
                     .lineSpacing(6)
                     .foregroundColor(Theme.text)
                     .textSelection(.enabled)
@@ -1629,7 +2368,7 @@ struct DetailView: View {
                                 .frame(width: 44, alignment: .leading)
                                 .padding(.top, 5)
                             Text(pair.element.s)
-                                .font(Theme.serif(18))
+                                .font(Theme.serif(CGFloat(textSize)))
                                 .lineSpacing(4)
                                 .foregroundColor(Theme.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1777,10 +2516,34 @@ struct SettingsView: View {
     @AppStorage("chunk") private var chunk = 10
     @AppStorage("haptics") private var haptics = true
     @AppStorage("lock") private var lock = false
+    @AppStorage("threads") private var threads = 0
+    @AppStorage("onlyCharging") private var onlyCharging = false
+    @AppStorage("autoTitle") private var autoTitle = true
+    @AppStorage("lowBatStop") private var lowBatStop = true
+    @AppStorage("autoStart") private var autoStart = false
+    @AppStorage("theme") private var theme = 0
+    @AppStorage("textSize") private var textSize = 18
+    @AppStorage("notifyOn") private var notifyOn = true
+    @AppStorage("keepAwake") private var keepAwake = true
+    @AppStorage("cleanDays") private var cleanDays = 0
+    @AppStorage("liveOn") private var liveOn = false
+    @AppStorage("backupDays") private var backupDays = 7
 
     @State private var confirmFree = false
-    @State private var exportURL: URL? = nil
-    @State private var showExport = false
+    @State private var shareItem: ShareItem? = nil
+
+    private var deviceGB: Double {
+        Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+    }
+
+    private var recommended: ModelInfo {
+        if deviceGB < 3 { return Models.info("base") }
+        if deviceGB < 5 { return Models.info("small") }
+        return Models.info("medium")
+    }
+
+    private func blocked(_ m: ModelInfo) -> Bool { deviceGB < m.blockBelow }
+    private func warned(_ m: ModelInfo) -> Bool { deviceGB < m.warnBelow }
 
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -1789,42 +2552,18 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationView {
-            Form {
-                modelSection
-                transcribeSection
-                recordSection
-
-                Section(header: Text("Приватность")) {
-                    Toggle("Защита паролем или Touch ID", isOn: $lock)
-                }
-
-                Section(header: Text("Хранилище")) {
-                    HStack {
-                        Text("Аудио занимает")
-                        Spacer()
-                        Text(Fmt.bytes(r.audioBytes)).foregroundColor(.secondary)
-                    }
-                    Button("Удалить аудио у расшифрованных записей") { confirmFree = true }
-                    Button("Экспортировать все тексты одним файлом") {
-                        if let u = r.exportAll() {
-                            exportURL = u
-                            showExport = true
-                        }
-                    }
-                }
-
-                Section(header: Text("Фразы дня")) {
-                    NavigationLink("Сохранённые фразы (\(r.saved.count))") {
-                        SavedPhrasesView(r: r)
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text("Версия")
-                        Spacer()
-                        Text(version).foregroundColor(.secondary)
-                    }
+            ZStack {
+                Background()
+                Form {
+                    modelSection
+                    transcribeSection
+                    recordSection
+                    appearanceSection
+                    notifySection
+                    privacySection
+                    storageSection
+                    statsSection
+                    otherSection
                 }
             }
             .navigationTitle("Настройки")
@@ -1834,8 +2573,8 @@ struct SettingsView: View {
                     Button("Готово") { presentation.wrappedValue.dismiss() }
                 }
             }
-            .sheet(isPresented: $showExport) {
-                if let u = exportURL { ShareSheet(items: [u]) }
+            .sheet(item: $shareItem) { item in
+                ShareSheet(items: [item.url])
             }
             .alert("Удалить аудио?", isPresented: $confirmFree) {
                 Button("Удалить", role: .destructive) { _ = r.freeSpace() }
@@ -1846,13 +2585,15 @@ struct SettingsView: View {
         }
     }
 
+    // Модель
+
     private var modelSection: some View {
-        Section(header: Text("Модель расшифровки"),
-                footer: modelFooter) {
+        Section(header: Text("Модель расшифровки"), footer: modelFooter) {
             ForEach(Models.all) { m in
                 modelRow(m)
             }
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var modelFooter: some View {
@@ -1860,8 +2601,15 @@ struct SettingsView: View {
             if let e = store.error {
                 Text(e).foregroundColor(.red)
             }
-            Text("Нажми на скачанную модель, чтобы выбрать её. Во время скачивания держи приложение открытым. На iPhone 7 (2 ГБ памяти) модель Small может вылетать.")
+            Text("Память устройства: \(String(format: "%.1f", deviceGB)) ГБ. Рекомендуем: \(recommended.title).")
+            Text("Нажми на скачанную модель, чтобы выбрать её. Во время скачивания держи приложение открытым.")
         }
+    }
+
+    private func modelNote(_ m: ModelInfo) -> String {
+        if blocked(m) { return "Не подходит для этого устройства (мало памяти)" }
+        if warned(m) { return m.note + ". На этом устройстве может вылетать" }
+        return m.note
     }
 
     private func modelRow(_ m: ModelInfo) -> some View {
@@ -1871,7 +2619,7 @@ struct SettingsView: View {
                     .foregroundColor(Theme.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(m.title) · \(m.sizeMB) МБ").font(.headline)
-                    Text(m.note).font(.footnote).foregroundColor(.secondary)
+                    Text(modelNote(m)).font(.footnote).foregroundColor(.secondary)
                 }
                 Spacer()
                 modelAction(m)
@@ -1881,8 +2629,9 @@ struct SettingsView: View {
             }
         }
         .contentShape(Rectangle())
+        .opacity(blocked(m) ? 0.5 : 1)
         .onTapGesture {
-            if store.installed.contains(m.id) { modelID = m.id }
+            if store.installed.contains(m.id) && !blocked(m) { modelID = m.id }
         }
     }
 
@@ -1901,6 +2650,8 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
             }
+        } else if blocked(m) {
+            Text("недоступна").font(.caption).foregroundColor(.secondary)
         } else {
             Button("Скачать") { store.download(m) }
                 .buttonStyle(.borderless)
@@ -1908,8 +2659,11 @@ struct SettingsView: View {
         }
     }
 
+    // Расшифровка
+
     private var transcribeSection: some View {
-        Section(header: Text("Расшифровка")) {
+        Section(header: Text("Расшифровка"),
+                footer: Text("«Авто» для потоков подбирает число под процессор. Режим «только на зарядке» бережёт батарею старого телефона: очередь подождёт, пока ты подключишь зарядку.")) {
             Picker("Язык", selection: $lang) {
                 Text("Русский").tag("ru")
                 Text("English").tag("en")
@@ -1917,20 +2671,149 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Toggle("Расшифровывать сразу после записи", isOn: $auto)
+            Toggle("Только когда телефон на зарядке", isOn: $onlyCharging)
+            Picker("Потоков процессора", selection: $threads) {
+                Text("Авто").tag(0)
+                Text("1").tag(1)
+                Text("2").tag(2)
+                Text("4").tag(4)
+                Text("6").tag(6)
+            }
+            Toggle("Автоматические названия записей", isOn: $autoTitle)
             Toggle("Метки времени в .txt файле", isOn: $tsInTxt)
         }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Запись
+
+    private var recordFootnote: String {
+        var t = "Длинная запись пишется частями, потом они склеиваются в одну запись, а сами части остаются резервными копиями на случай сбоя. При заряде 5% запись сохраняется и останавливается сама."
+        t += "\n\nРасшифровка на лету превращает речь в текст прямо во время записи. Нужен быстрый телефон: на слабом (например, iPhone 7) приложение само её отключит, если не успевает за речью."
+        let rtf = UserDefaults.standard.double(forKey: "rtfLive_\(modelID)")
+        if rtf > 0 {
+            t += " Последнее измерение для этой модели: \(String(format: "%.2f", rtf)) (меньше 1 значит быстрее речи)."
+        }
+        return t
     }
 
     private var recordSection: some View {
-        Section(header: Text("Запись"),
-                footer: Text("Длинная запись автоматически режется на части: если приложение закроется, потеряется не больше последней части.")) {
-            Picker("Длина части", selection: $chunk) {
+        Section(header: Text("Запись"), footer: Text(recordFootnote)) {
+            Toggle("Расшифровка на лету", isOn: $liveOn)
+            Picker("Длина резервной части", selection: $chunk) {
                 ForEach([5, 10, 15, 30], id: \.self) { m in
                     Text("\(m) мин").tag(m)
                 }
             }
+            Picker("Хранить резервные части", selection: $backupDays) {
+                Text("Не хранить").tag(0)
+                Text("1 день").tag(1)
+                Text("7 дней").tag(7)
+                Text("30 дней").tag(30)
+                Text("Всегда").tag(3650)
+            }
+            Toggle("Сохранить запись при заряде 5%", isOn: $lowBatStop)
+            Toggle("Начинать запись при запуске приложения", isOn: $autoStart)
             Toggle("Вибрация", isOn: $haptics)
         }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Внешний вид
+
+    private var appearanceSection: some View {
+        Section(header: Text("Внешний вид")) {
+            Picker("Тема", selection: $theme) {
+                Text("Системная").tag(0)
+                Text("Светлая").tag(1)
+                Text("Тёмная").tag(2)
+            }
+            .pickerStyle(.segmented)
+            Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
+            Text("Так будет выглядеть расшифровка лекции.")
+                .font(Theme.serif(CGFloat(textSize)))
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Уведомления и экран
+
+    private var notifySection: some View {
+        Section(header: Text("Уведомления и экран")) {
+            Toggle("Уведомление, когда расшифровка готова", isOn: $notifyOn)
+            Toggle("Не гасить экран во время расшифровки", isOn: $keepAwake)
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Приватность
+
+    private var privacySection: some View {
+        Section(header: Text("Приватность")) {
+            Toggle("Защита паролем или Touch ID", isOn: $lock)
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Хранилище
+
+    private var storageSection: some View {
+        Section(header: Text("Хранилище"),
+                footer: Text("Автоудаление убирает только аудио уже расшифрованных записей, текст остаётся.")) {
+            HStack {
+                Text("Аудио занимает")
+                Spacer()
+                Text(Fmt.bytes(r.audioBytes)).foregroundColor(.secondary)
+            }
+            Picker("Автоудаление аудио", selection: $cleanDays) {
+                Text("Выкл").tag(0)
+                Text("Через 7 дней").tag(7)
+                Text("Через 30 дней").tag(30)
+                Text("Через 90 дней").tag(90)
+            }
+            Button("Удалить аудио у расшифрованных записей") { confirmFree = true }
+            Button("Экспортировать все тексты одним файлом") {
+                if let u = r.exportAll() { shareItem = ShareItem(url: u) }
+            }
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Статистика
+
+    private var statsSection: some View {
+        let totalSec = r.recs.reduce(0) { $0 + $1.seconds }
+        let words = r.recs.reduce(0) { $0 + $1.text.split(separator: " ").count }
+        return Section(header: Text("Статистика")) {
+            statRow("Записей", "\(r.recs.count)")
+            statRow("Всего аудио", Fmt.duration(totalSec))
+            statRow("Слов в расшифровках", "\(words)")
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private func statRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).foregroundColor(.secondary)
+        }
+    }
+
+    // Прочее
+
+    private var otherSection: some View {
+        Section {
+            NavigationLink("Сохранённые фразы (\(r.saved.count))") {
+                SavedPhrasesView(r: r)
+            }
+            HStack {
+                Text("Версия")
+                Spacer()
+                Text(version).foregroundColor(.secondary)
+            }
+        }
+        .listRowBackground(Theme.surface)
     }
 }
 
