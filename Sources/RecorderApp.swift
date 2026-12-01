@@ -12,11 +12,21 @@ struct RecorderApp: App {
     init() {
         UITableView.appearance().backgroundColor = .clear
         UITableViewCell.appearance().backgroundColor = .clear
+
+        let ap = UINavigationBarAppearance()
+        ap.configureWithOpaqueBackground()
+        ap.backgroundColor = Theme.uiBg
+        ap.shadowColor = .clear
+        ap.largeTitleTextAttributes = [.font: Theme.uiSerif(34, bold: true), .foregroundColor: Theme.uiText]
+        ap.titleTextAttributes = [.font: Theme.uiSerif(17, bold: true), .foregroundColor: Theme.uiText]
+        UINavigationBar.appearance().standardAppearance = ap
+        UINavigationBar.appearance().scrollEdgeAppearance = ap
+        UINavigationBar.appearance().compactAppearance = ap
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView().preferredColorScheme(.dark)
+            RootView().tint(Theme.accent)
         }
     }
 }
@@ -82,16 +92,50 @@ struct LockView: View {
 // MARK: - Тема и форматы
 
 enum Theme {
-    static let bgTop = Color(red: 0.06, green: 0.07, blue: 0.16)
-    static let bgBottom = Color(red: 0.16, green: 0.08, blue: 0.28)
-    static let accent = Color(red: 0.62, green: 0.42, blue: 1.0)
-    static let card = Color.white.opacity(0.07)
+    static func ui(_ light: UInt32, _ dark: UInt32) -> UIColor {
+        UIColor { (trait: UITraitCollection) -> UIColor in
+            let v = trait.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255,
+                           green: CGFloat((v >> 8) & 0xFF) / 255,
+                           blue: CGFloat(v & 0xFF) / 255,
+                           alpha: 1)
+        }
+    }
+
+    static let uiBg = ui(0xFAF6F0, 0x1C1917)
+    static let uiText = ui(0x2B2623, 0xF1EBE4)
+
+    static let bg = Color(uiColor: uiBg)
+    static let surface = Color(uiColor: ui(0xFFFFFF, 0x26211F))
+    static let text = Color(uiColor: uiText)
+    static let muted = Color(uiColor: ui(0x7A706A, 0xA39A92))
+    static let line = Color(uiColor: ui(0xE8DFD4, 0x3A3330))
+    static let accent = Color(uiColor: ui(0xC2185B, 0xF06292))
+    static let accentSoft = Color(uiColor: ui(0xF8E1EA, 0x3D2230))
+
+    // PT Serif подключается при сборке; если файлов нет, берётся системный шрифт с засечками
+    static let hasPT: Bool = UIFont.familyNames.contains("PT Serif")
+
+    static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        if hasPT { return Font.custom("PT Serif", size: size).weight(weight) }
+        return Font.system(size: size, weight: weight, design: .serif)
+    }
+
+    static func uiSerif(_ size: CGFloat, bold: Bool) -> UIFont {
+        if hasPT, let f = UIFont(name: bold ? "PTSerif-Bold" : "PTSerif-Regular", size: size) {
+            return f
+        }
+        let base = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        if let d = base.fontDescriptor.withDesign(.serif) {
+            return UIFont(descriptor: d, size: size)
+        }
+        return base
+    }
 }
 
 struct Background: View {
     var body: some View {
-        LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea()
+        Theme.bg.ignoresSafeArea()
     }
 }
 
@@ -106,6 +150,13 @@ enum Fmt {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.dateFormat = "d MMMM, HH:mm"
+        return f
+    }()
+
+    static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "d MMMM yyyy"
         return f
     }()
 
@@ -413,6 +464,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var phrase = ""
     @Published var saved: [String] = []
     @Published var audioBytes: Int64 = 0
+    @Published var levels: [CGFloat] = []
+    @Published var paused = false
 
     private var rec: AVAudioRecorder?
     private var player: AVAudioPlayer?
@@ -570,6 +623,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         elapsed = 0
         markCount = 0
         level = 0
+        levels = []
         if startChunk() {
             isRecording = true
             status = "Идёт запись…"
@@ -636,6 +690,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         r.updateMeters()
         let db = r.averagePower(forChannel: 0)
         level = CGFloat(max(0, min(1, (db + 55) / 55)))
+        levels.append(level)
+        if levels.count > 40 { levels.removeFirst() }
         elapsed = Int(baseElapsed + r.currentTime)
         if r.currentTime >= Double(chunkMinutes * 60) { roll() }
     }
@@ -860,6 +916,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             p.play()
             player = p
             playingID = id
+            paused = false
             playPos = p.currentTime
             startPlayTimer()
         } catch {
@@ -867,10 +924,24 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    func playPause(_ id: String) {
+        if playingID == id, let p = player {
+            if p.isPlaying {
+                p.pause()
+                paused = true
+            } else {
+                p.play()
+                paused = false
+            }
+        } else {
+            startPlay(id, at: 0)
+        }
+    }
+
     func playAt(_ id: String, _ t: Double) {
         if playingID == id, let p = player {
             p.currentTime = max(0, min(t, p.duration - 0.1))
-            if !p.isPlaying { p.play() }
+            if !p.isPlaying { p.play(); paused = false }
             playPos = p.currentTime
         } else {
             startPlay(id, at: t)
@@ -894,6 +965,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stopPlay() {
+        paused = false
         player?.stop()
         player = nil
         playingID = nil
@@ -971,105 +1043,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
 // MARK: - Мелкие элементы интерфейса
 
-struct RecordButton: View {
-    let isRecording: Bool
-    let level: CGFloat
-    let disabled: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill((isRecording ? Color.red : Theme.accent).opacity(0.22))
-                    .frame(width: 156, height: 156)
-                    .scaleEffect(isRecording ? 1 + level * 0.35 : 1)
-                    .animation(.easeOut(duration: 0.12), value: level)
-                Circle()
-                    .fill(LinearGradient(colors: isRecording ? [Color.red, Color.orange] : [Theme.accent, Color.blue],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 112, height: 112)
-                    .shadow(color: (isRecording ? Color.red : Theme.accent).opacity(0.6), radius: 18)
-                Image(systemName: isRecording ? "stop.fill" : "mic.fill")
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundColor(.white)
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
-    }
-}
-
-struct ActionButton: View {
-    let icon: String
-    let title: String
-    var disabled: Bool = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                Text(title).lineLimit(1)
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Capsule().fill(Theme.accent.opacity(disabled ? 0.12 : 0.35)))
-            .foregroundColor(.white.opacity(disabled ? 0.4 : 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-    }
-}
-
-struct RecRow: View {
-    let item: Rec
-    let busy: Bool
-    let progress: Double
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if item.meta.favorite {
-                    Image(systemName: "star.fill").foregroundColor(.yellow).font(.footnote)
-                }
-                Text(item.title).font(.headline).lineLimit(1)
-                Spacer()
-                if !item.hasAudio {
-                    Image(systemName: "speaker.slash").font(.footnote).foregroundColor(.secondary)
-                }
-                Text(Fmt.duration(item.seconds))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundColor(.secondary)
-            }
-            if !item.meta.subject.isEmpty {
-                Text(item.meta.subject)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Theme.accent.opacity(0.3)))
-            }
-            if busy {
-                ProgressView(value: progress).tint(Theme.accent)
-            }
-            if !item.text.isEmpty {
-                Text(item.text)
-                    .font(.footnote)
-                    .foregroundColor(.white.opacity(0.75))
-                    .lineLimit(2)
-            } else {
-                Text(busy ? "Расшифровка…" : "Ещё не расшифровано")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
-    }
-}
-
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
 
@@ -1080,11 +1053,61 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+struct DayGroup: Identifiable {
+    let id: String
+    var items: [Rec]
+}
+
+struct RecRow: View {
+    let item: Rec
+    let busy: Bool
+    let progress: Double
+
+    private var subtitle: String {
+        var parts = [Fmt.duration(item.seconds)]
+        if !item.meta.subject.isEmpty { parts.append(item.meta.subject) }
+        if !item.hasAudio { parts.append("без аудио") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if item.meta.favorite {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundColor(Theme.accent)
+                }
+                Text(item.title)
+                    .font(Theme.serif(18, .bold))
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+            }
+            Text(subtitle)
+                .font(.footnote)
+                .foregroundColor(Theme.muted)
+            if busy {
+                ProgressView(value: progress).tint(Theme.accent)
+            }
+            if !item.text.isEmpty {
+                Text(item.text)
+                    .font(Theme.serif(15))
+                    .foregroundColor(Theme.muted)
+                    .lineLimit(2)
+            } else {
+                Text(busy ? "Расшифровка…" : "Ещё не расшифровано")
+                    .font(.footnote)
+                    .foregroundColor(Theme.muted)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
 // MARK: - Главный экран
 
 struct RecorderView: View {
     @StateObject private var r = Recorder()
-    @AppStorage("auto") private var auto = true
     @State private var query = ""
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
@@ -1102,66 +1125,103 @@ struct RecorderView: View {
         }
     }
 
-    private var todayRecs: [Rec] {
-        r.recs.filter { rec in
-            guard let d = rec.date else { return false }
-            return Calendar.current.isDateInToday(d)
-        }
-    }
-
     private var pending: Int {
         r.recs.filter { $0.hasAudio && !$0.done }.count
     }
 
+    private func dayTitle(_ d: Date?) -> String {
+        guard let d = d else { return "Без даты" }
+        if Calendar.current.isDateInToday(d) { return "Сегодня" }
+        if Calendar.current.isDateInYesterday(d) { return "Вчера" }
+        return Fmt.day.string(from: d)
+    }
+
+    private var groups: [DayGroup] {
+        var result: [DayGroup] = []
+        for rec in filtered {
+            let t = dayTitle(rec.date)
+            if let last = result.last, last.id == t {
+                result[result.count - 1].items.append(rec)
+            } else {
+                result.append(DayGroup(id: t, items: [rec]))
+            }
+        }
+        return result
+    }
+
+    private func headerText(_ g: DayGroup) -> String {
+        if g.id == "Сегодня" {
+            let mins = g.items.reduce(0) { $0 + $1.seconds } / 60
+            return "Сегодня · \(g.items.count) зап. · \(mins) мин"
+        }
+        return g.id
+    }
+
     var body: some View {
         NavigationView {
-            ZStack {
+            ZStack(alignment: .bottom) {
                 Background()
                 List {
-                    header
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
-                    Text("Записи · \(filtered.count)")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(.secondary)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
-                    if filtered.isEmpty {
-                        Text(query.isEmpty ? "Пока нет записей" : "Ничего не найдено")
-                            .foregroundColor(.secondary)
+                    if !r.phrase.isEmpty {
+                        phraseBlock
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
 
-                    ForEach(filtered) { item in
-                        NavigationLink(destination: DetailView(r: r, id: item.id)) {
-                            RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
-                        }
+                    statusRow
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                r.updateMeta(item.id) { $0.favorite.toggle() }
-                            } label: {
-                                Label("Избранное", systemImage: "star")
+
+                    if groups.isEmpty {
+                        Text(query.isEmpty ? "Пока нет записей. Нажми на микрофон внизу." : "Ничего не найдено")
+                            .font(Theme.serif(16))
+                            .foregroundColor(Theme.muted)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+
+                    ForEach(groups) { g in
+                        Text(headerText(g))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Theme.muted)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+
+                        ForEach(g.items) { item in
+                            NavigationLink(destination: DetailView(r: r, id: item.id)) {
+                                RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
                             }
-                            .tint(.yellow)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                toDelete = item
-                            } label: {
-                                Label("Удалить", systemImage: "trash")
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(Theme.line)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    r.updateMeta(item.id) { $0.favorite.toggle() }
+                                } label: {
+                                    Label("Избранное", systemImage: "star")
+                                }
+                                .tint(.yellow)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    toDelete = item
+                                } label: {
+                                    Label("Удалить", systemImage: "trash")
+                                }
                             }
                         }
                     }
+
+                    Color.clear
+                        .frame(height: 90)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
                 .searchable(text: $query, prompt: "Поиск по тексту")
+
+                recordButton
             }
-            .navigationTitle("Рекордер")
+            .navigationTitle("Записи")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
@@ -1179,6 +1239,9 @@ struct RecorderView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(r: r)
         }
+        .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
+            RecordingView(r: r)
+        }
         .alert("Удалить запись?", isPresented: Binding(
             get: { toDelete != nil },
             set: { if !$0 { toDelete = nil } }
@@ -1191,6 +1254,26 @@ struct RecorderView: View {
         } message: {
             Text("Аудио и текст будут удалены насовсем.")
         }
+    }
+
+    private var recordButton: some View {
+        Button {
+            r.toggle()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Theme.accent)
+                    .frame(width: 68, height: 68)
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 4)
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(r.busy)
+        .opacity(r.busy ? 0.4 : 1)
+        .padding(.bottom, 16)
     }
 
     private var filterMenu: some View {
@@ -1210,93 +1293,142 @@ struct RecorderView: View {
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 14) {
-            if !r.phrase.isEmpty { phraseCard }
-
-            if !todayRecs.isEmpty && !r.isRecording {
-                let mins = todayRecs.reduce(0) { $0 + $1.seconds } / 60
-                Text("Сегодня: \(todayRecs.count) зап. · \(mins) мин")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-            }
-
-            RecordButton(isRecording: r.isRecording, level: r.level, disabled: r.busy) {
-                r.toggle()
-            }
-
-            recordInfo
-
-            Toggle("Расшифровывать сразу после записи", isOn: $auto)
+    private var statusRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(r.status)
                 .font(.footnote)
-                .tint(Theme.accent)
-
-            if pending > 0 && !r.busy && !r.isRecording {
-                ActionButton(icon: "waveform", title: "Расшифровать все (\(pending))") {
+                .foregroundColor(Theme.muted)
+            if r.busy {
+                ProgressView(value: r.progress).tint(Theme.accent)
+            }
+            if r.queueCount > 0 {
+                Text("В очереди: \(r.queueCount)")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            if pending > 0 && !r.busy {
+                Button {
                     r.requestAllPending()
+                } label: {
+                    Text("Расшифровать все (\(pending))")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Theme.accent)
                 }
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    @ViewBuilder private var recordInfo: some View {
-        if r.isRecording {
-            VStack(spacing: 8) {
-                Text(Fmt.duration(r.elapsed))
-                    .font(Font.system(size: 34, weight: .light, design: .rounded).monospacedDigit())
-                ActionButton(icon: "flag.fill",
-                             title: r.markCount == 0 ? "Метка" : "Метка (\(r.markCount))") {
-                    r.addMark()
-                }
-                .frame(width: 180)
-            }
-        } else {
-            VStack(spacing: 4) {
-                Text(r.status)
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                if r.queueCount > 0 {
-                    Text("В очереди: \(r.queueCount)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private var phraseCard: some View {
+    private var phraseBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("ФРАЗА ДНЯ", systemImage: "sparkles")
-                    .font(.caption.weight(.bold))
+                Text("ФРАЗА ДНЯ")
+                    .font(.caption2.weight(.bold))
+                    .kerning(1.2)
                     .foregroundColor(Theme.accent)
                 Spacer()
                 Button {
                     r.toggleSavePhrase()
                 } label: {
                     Image(systemName: r.phraseSaved ? "star.fill" : "star")
-                        .foregroundColor(r.phraseSaved ? .yellow : .secondary)
+                        .foregroundColor(r.phraseSaved ? Theme.accent : Theme.muted)
                 }
                 .buttonStyle(.plain)
                 Button("ещё") { r.nextPhrase() }
                     .font(.caption)
                     .buttonStyle(.plain)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Theme.muted)
                     .padding(.leading, 8)
             }
             Text("«\(r.phrase)»")
-                .font(.system(.body, design: .serif))
-                .italic()
+                .font(Theme.serif(19).italic())
+                .foregroundColor(Theme.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.accentSoft))
     }
 }
 
-// MARK: - Экран записи
+// MARK: - Экран записи (на весь экран)
+
+struct RecordingView: View {
+    @ObservedObject var r: Recorder
+
+    var body: some View {
+        ZStack {
+            Background()
+            VStack(spacing: 30) {
+                Spacer()
+                HStack(spacing: 8) {
+                    Circle().fill(Theme.accent).frame(width: 9, height: 9)
+                    Text("ИДЁТ ЗАПИСЬ")
+                        .font(.caption.weight(.bold))
+                        .kerning(1.5)
+                        .foregroundColor(Theme.accent)
+                }
+                Text(Fmt.duration(r.elapsed))
+                    .font(.system(size: 68, weight: .light).monospacedDigit())
+                    .foregroundColor(Theme.text)
+                waveform
+                Spacer()
+                HStack(spacing: 44) {
+                    markButton
+                    stopButton
+                    Color.clear.frame(width: 64, height: 64)
+                }
+                .padding(.bottom, 36)
+            }
+        }
+    }
+
+    private var waveform: some View {
+        HStack(alignment: .center, spacing: 3) {
+            ForEach(Array(r.levels.enumerated()), id: \.offset) { pair in
+                Capsule()
+                    .fill(Theme.accent)
+                    .frame(width: 4, height: max(4, 80 * pair.element))
+            }
+        }
+        .frame(height: 80)
+    }
+
+    private var markButton: some View {
+        Button {
+            r.addMark()
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(Theme.accent, lineWidth: 2).frame(width: 64, height: 64)
+                    Image(systemName: "flag.fill").foregroundColor(Theme.accent)
+                }
+                Text(r.markCount == 0 ? "Метка" : "Метка · \(r.markCount)")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var stopButton: some View {
+        Button {
+            r.stopSession()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Theme.accent)
+                    .frame(width: 84, height: 84)
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 12, y: 4)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.white)
+                    .frame(width: 28, height: 28)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Экран записи (чтение)
 
 struct DetailView: View {
     @ObservedObject var r: Recorder
@@ -1310,17 +1442,34 @@ struct DetailView: View {
     private var item: Rec? { r.recs.first(where: { $0.id == id }) }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             Background()
             if let item = item {
-                VStack(spacing: 12) {
-                    controls(item)
-                    transcript(item)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(item.title)
+                            .font(Theme.serif(28, .bold))
+                            .foregroundColor(Theme.text)
+                        Text(metaLine(item))
+                            .font(.footnote)
+                            .foregroundColor(Theme.muted)
+                        marksRow(item)
+                        if r.busyID == id {
+                            ProgressView(value: r.progress).tint(Theme.accent)
+                            Text(r.status)
+                                .font(.footnote)
+                                .foregroundColor(Theme.muted)
+                        }
+                        transcript(item)
+                        Color.clear.frame(height: 130)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
                 }
-                .padding()
+                if item.hasAudio { playerBar(item) }
             }
         }
-        .navigationTitle(item?.title ?? "Запись")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -1331,15 +1480,40 @@ struct DetailView: View {
                 }
                 Menu {
                     Button {
+                        UIPasteboard.general.string = item?.text ?? ""
+                    } label: {
+                        Label("Копировать текст", systemImage: "doc.on.doc")
+                    }
+                    .disabled((item?.text ?? "").isEmpty)
+
+                    Button {
+                        showShare = true
+                    } label: {
+                        Label("Поделиться файлом .txt", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(!(item?.done ?? false))
+
+                    Button {
+                        r.request(id)
+                    } label: {
+                        Label((item?.done ?? false) ? "Расшифровать заново" : "Расшифровать",
+                              systemImage: "waveform")
+                    }
+                    .disabled(!(item?.hasAudio ?? false) || r.busyID == id)
+
+                    Button {
                         showRename = true
                     } label: {
                         Label("Название и предмет", systemImage: "pencil")
                     }
+
                     Button {
                         confirmAudio = true
                     } label: {
                         Label("Удалить аудио, оставить текст", systemImage: "speaker.slash")
                     }
+                    .disabled(!(item?.hasAudio ?? false))
+
                     Button(role: .destructive) {
                         confirmDelete = true
                     } label: {
@@ -1379,137 +1553,158 @@ struct DetailView: View {
         }
     }
 
-    @ViewBuilder private func controls(_ item: Rec) -> some View {
-        let playing = r.playingID == id
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                ActionButton(icon: playing ? "stop.fill" : "play.fill",
-                             title: playing ? "Стоп" : "Слушать",
-                             disabled: !item.hasAudio) {
-                    r.togglePlay(id)
-                }
-                ActionButton(icon: "waveform",
-                             title: item.done ? "Заново" : "Расшифровать",
-                             disabled: !item.hasAudio || r.busyID == id) {
-                    r.request(id)
-                }
-            }
-
-            if playing {
-                VStack(spacing: 8) {
-                    Slider(value: Binding(get: { r.playPos }, set: { r.seek(to: $0) }),
-                           in: 0...Double(max(1, item.seconds)))
-                        .accentColor(Theme.accent)
-                    HStack {
-                        Text(Fmt.duration(Int(r.playPos)))
-                        Spacer()
-                        Text(Fmt.duration(item.seconds))
-                    }
-                    .font(.caption.monospacedDigit())
-                    .foregroundColor(.secondary)
-                    HStack(spacing: 10) {
-                        ActionButton(icon: "gobackward.10", title: "10 с") { r.skip(-10) }
-                        ActionButton(icon: "goforward.10", title: "10 с") { r.skip(10) }
-                        speedButton(1)
-                        speedButton(1.5)
-                        speedButton(2)
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                ActionButton(icon: "doc.on.doc", title: "Копировать", disabled: item.text.isEmpty) {
-                    UIPasteboard.general.string = item.text
-                }
-                ActionButton(icon: "square.and.arrow.up", title: "Поделиться", disabled: !item.done) {
-                    showShare = true
-                }
-            }
-
-            if !item.meta.marks.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(item.meta.marks.enumerated()), id: \.offset) { pair in
-                            Button {
-                                r.playAt(id, pair.element)
-                            } label: {
-                                Label(Fmt.duration(Int(pair.element)), systemImage: "flag.fill")
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(Color.orange.opacity(0.3)))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!item.hasAudio)
-                        }
-                    }
-                }
-            }
-
-            if r.busyID == id {
-                ProgressView(value: r.progress).tint(Theme.accent)
-                Text(r.status).font(.footnote).foregroundColor(.secondary)
-            }
-        }
+    private func metaLine(_ item: Rec) -> String {
+        var parts: [String] = []
+        if !item.meta.title.isEmpty, let d = item.date { parts.append(Fmt.title.string(from: d)) }
+        parts.append(Fmt.duration(item.seconds))
+        if !item.meta.subject.isEmpty { parts.append(item.meta.subject) }
+        if !item.meta.model.isEmpty { parts.append("модель \(item.meta.model)") }
+        return parts.joined(separator: " · ")
     }
 
-    private func speedButton(_ s: Float) -> some View {
-        Button {
-            r.setSpeed(s)
-        } label: {
-            Text(s == 1 ? "1×" : (s == 1.5 ? "1.5×" : "2×"))
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(Capsule().fill(Theme.accent.opacity(r.speed == s ? 0.6 : 0.2)))
-                .foregroundColor(.white)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder private func transcript(_ item: Rec) -> some View {
-        ScrollView {
-            if item.meta.segs.isEmpty {
-                Text(item.text.isEmpty ? "Текста пока нет. Нажми «Расшифровать»." : item.text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-            } else {
-                let cur = r.playingID == id
-                    ? (item.meta.segs.lastIndex(where: { $0.t <= r.playPos }) ?? -1)
-                    : -1
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(item.meta.segs.enumerated()), id: \.offset) { pair in
+    @ViewBuilder private func marksRow(_ item: Rec) -> some View {
+        if !item.meta.marks.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(item.meta.marks.enumerated()), id: \.offset) { pair in
                         Button {
-                            r.playAt(id, pair.element.t)
+                            r.playAt(id, pair.element)
                         } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                Text(Fmt.duration(Int(pair.element.t)))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundColor(Theme.accent)
-                                    .frame(width: 46, alignment: .leading)
-                                Text(pair.element.s)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 8)
-                            .background(RoundedRectangle(cornerRadius: 8)
-                                .fill(pair.offset == cur ? Theme.accent.opacity(0.25) : Color.clear))
+                            Label(Fmt.duration(Int(pair.element)), systemImage: "flag.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Theme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(Theme.accentSoft))
                         }
                         .buttonStyle(.plain)
                         .disabled(!item.hasAudio)
                     }
-                    if !item.meta.model.isEmpty {
-                        Text("Модель \(item.meta.model) · обработано за \(item.meta.proc) с")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .padding(8)
-                    }
                 }
-                .padding(6)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
+    }
+
+    @ViewBuilder private func transcript(_ item: Rec) -> some View {
+        if item.meta.segs.isEmpty {
+            if item.text.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Текста пока нет.")
+                        .font(Theme.serif(17))
+                        .foregroundColor(Theme.muted)
+                    if item.hasAudio && r.busyID != id {
+                        Button {
+                            r.request(id)
+                        } label: {
+                            Text("Расшифровать")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .background(Capsule().fill(Theme.accent))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                Text(item.text)
+                    .font(Theme.serif(18))
+                    .lineSpacing(6)
+                    .foregroundColor(Theme.text)
+                    .textSelection(.enabled)
+            }
+        } else {
+            let cur = r.playingID == id
+                ? (item.meta.segs.lastIndex(where: { $0.t <= r.playPos }) ?? -1)
+                : -1
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(item.meta.segs.enumerated()), id: \.offset) { pair in
+                    Button {
+                        r.playAt(id, pair.element.t)
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(Fmt.duration(Int(pair.element.t)))
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundColor(Theme.accent)
+                                .frame(width: 44, alignment: .leading)
+                                .padding(.top, 5)
+                            Text(pair.element.s)
+                                .font(Theme.serif(18))
+                                .lineSpacing(4)
+                                .foregroundColor(Theme.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 8)
+                        .background(RoundedRectangle(cornerRadius: 8)
+                            .fill(pair.offset == cur ? Theme.accentSoft : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!item.hasAudio)
+                }
+            }
+        }
+    }
+
+    private func playerBar(_ item: Rec) -> some View {
+        let active = r.playingID == id
+        let isPlaying = active && !r.paused
+        let speedText = r.speed == 1 ? "1×" : (r.speed == 1.5 ? "1.5×" : "2×")
+        return VStack(spacing: 8) {
+            if active {
+                Slider(value: Binding(get: { r.playPos }, set: { r.seek(to: $0) }),
+                       in: 0...Double(max(1, item.seconds)))
+                    .tint(Theme.accent)
+                HStack {
+                    Text(Fmt.duration(Int(r.playPos)))
+                    Spacer()
+                    Text(Fmt.duration(item.seconds))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundColor(Theme.muted)
+            }
+            HStack(spacing: 28) {
+                Button {
+                    r.skip(-10)
+                } label: {
+                    Image(systemName: "gobackward.10").font(.title3)
+                }
+                .disabled(!active)
+
+                Button {
+                    r.playPause(id)
+                } label: {
+                    ZStack {
+                        Circle().fill(Theme.accent).frame(width: 56, height: 56)
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3)
+                            .foregroundColor(.white)
+                    }
+                }
+
+                Button {
+                    r.skip(10)
+                } label: {
+                    Image(systemName: "goforward.10").font(.title3)
+                }
+                .disabled(!active)
+
+                Button {
+                    r.setSpeed(r.speed == 1 ? 1.5 : (r.speed == 1.5 ? 2 : 1))
+                } label: {
+                    Text(speedText)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 38)
+                }
+            }
+            .foregroundColor(Theme.text)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(Theme.surface.ignoresSafeArea(edges: .bottom))
+        .overlay(Rectangle().fill(Theme.line).frame(height: 1), alignment: .top)
     }
 }
 
@@ -1543,7 +1738,7 @@ struct RenameSheet: View {
                                         .buttonStyle(.borderless)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(Capsule().fill(Theme.accent.opacity(0.3)))
+                                        .background(Capsule().fill(Theme.accentSoft))
                                 }
                             }
                         }
@@ -1565,7 +1760,6 @@ struct RenameSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -1650,7 +1844,6 @@ struct SettingsView: View {
                 Text("У всех расшифрованных записей останется только текст.")
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var modelSection: some View {
