@@ -16,7 +16,7 @@ targets:
       - LocalAI
     dependencies:
       - package: llama
-        product: llama
+        product: LlamaFramework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.demo.localai
