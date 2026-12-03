@@ -1,5 +1,5 @@
 import Foundation
-import llama
+import LlamaFramework
 
 // Тонкая обёртка над llama.cpp (сборка b5046) в отдельном фреймворке LocalAI,
 // чтобы не смешиваться с whisper.cpp v1.6.0: у них разные версии ggml.
