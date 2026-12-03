@@ -4,8 +4,9 @@ import UIKit
 import UserNotifications
 import LocalAuthentication
 import whisper
+import LocalAI
 
-// MARK: - Приложение
+// MARK: - Приложение (версия 1.0 + Local AI)
 
 @main
 struct RecorderApp: App {
@@ -190,9 +191,20 @@ enum Fmt {
 
 // MARK: - Данные записи
 
+// MARK: - Данные записи
+
 struct Seg: Codable {
     var t: Double
     var s: String
+}
+
+struct AIArtifact: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    var kind: String
+    var prompt: String
+    var result: String
+    var modelName: String
+    var createdAt: Date = Date()
 }
 
 struct Meta: Codable {
@@ -207,9 +219,11 @@ struct Meta: Codable {
     var parts = 0
     var live = false
     var recovered = false
+    var aiSummary = ""
+    var aiArtifacts: [AIArtifact] = []
 
     enum CodingKeys: String, CodingKey {
-        case title, subject, favorite, duration, marks, segs, model, proc, parts, live, recovered
+        case title, subject, favorite, duration, marks, segs, model, proc, parts, live, recovered, aiSummary, aiArtifacts
     }
 
     init() {}
@@ -227,6 +241,8 @@ struct Meta: Codable {
         parts = try c.decodeIfPresent(Int.self, forKey: .parts) ?? 0
         live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
         recovered = try c.decodeIfPresent(Bool.self, forKey: .recovered) ?? false
+        aiSummary = try c.decodeIfPresent(String.self, forKey: .aiSummary) ?? ""
+        aiArtifacts = try c.decodeIfPresent([AIArtifact].self, forKey: .aiArtifacts) ?? []
     }
 }
 
@@ -1451,6 +1467,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func notifyDone(_ id: String) {
+        if UserDefaults.standard.bool(forKey: "autoAISummary") {
+            LocalAIHub.shared.autoSummarizeIfReady(recID: id, recorder: self)
+        }
         guard notifyOn else { return }
         let c = UNMutableNotificationContent()
         c.title = "Расшифровка готова"
@@ -1462,6 +1481,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
         UNUserNotificationCenter.current().add(req)
     }
+
 
     // MARK: Воспроизведение
 
@@ -1622,6 +1642,16 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         case "md":
             out = "# \(rec.title)\n\n"
+            if !rec.meta.aiSummary.isEmpty {
+                out += "## ИИ-резюме\n\n\(rec.meta.aiSummary)\n\n"
+            }
+            if !rec.meta.aiArtifacts.isEmpty {
+                out += "## ИИ-разборы\n\n"
+                for art in rec.meta.aiArtifacts {
+                    out += "### \(art.kind)\n\n\(art.result)\n\n"
+                }
+            }
+            out += "## Расшифровка\n\n"
             if segs.isEmpty {
                 out += rec.text + "\n"
             } else {
@@ -1718,6 +1748,378 @@ struct StackBack: View {
     }
 }
 
+
+// MARK: - Локальный ИИ: модели GGUF, профили мощности и контроллер
+
+struct LLMModelInfo: Identifiable {
+    let id: String
+    let title: String
+    let file: String
+    let sizeMB: Int
+    let note: String
+    let minRAMGB: Double
+    let urlString: String
+
+    var url: URL { URL(string: urlString)! }
+}
+
+enum LLMModels {
+    static let all: [LLMModelInfo] = [
+        LLMModelInfo(
+            id: "qwen25-0.5b",
+            title: "Qwen 2.5 · 0.5B (Ультралёгкая)",
+            file: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            sizeMB: 398,
+            note: "Для старых и слабых iPhone (2–3 ГБ ОЗУ). Быстрые ответы и резюме.",
+            minRAMGB: 1.8,
+            urlString: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+        ),
+        LLMModelInfo(
+            id: "qwen25-1.5b",
+            title: "Qwen 2.5 · 1.5B (Оптимальная)",
+            file: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            sizeMB: 986,
+            note: "Заметно грамотнее на русском языке. Рекомендуется от 3.5 ГБ ОЗУ.",
+            minRAMGB: 3.2,
+            urlString: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+        ),
+        LLMModelInfo(
+            id: "qwen25-3b",
+            title: "Qwen 2.5 · 3B (Продвинутая)",
+            file: "qwen2.5-3b-instruct-q4_k_m.gguf",
+            sizeMB: 1930,
+            note: "Глубокий анализ лекций и встреч. Нужен современный iPhone (6+ ГБ ОЗУ).",
+            minRAMGB: 5.2,
+            urlString: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+        )
+    ]
+
+    static func info(_ id: String) -> LLMModelInfo {
+        all.first(where: { $0.id == id }) ?? all[0]
+    }
+}
+
+final class LLMModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    static let shared = LLMModelStore()
+
+    @Published var installed: Set<String> = []
+    @Published var downloadingID: String? = nil
+    @Published var progress: Double = 0
+    @Published var error: String? = nil
+
+    private var session: URLSession!
+    private var task: URLSessionDownloadTask?
+
+    private var dir: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let d = base.appendingPathComponent("LLMModels", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    override init() {
+        super.init()
+        session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        refresh()
+    }
+
+    func path(for id: String) -> String? {
+        let m = LLMModels.info(id)
+        let p = dir.appendingPathComponent(m.file).path
+        return FileManager.default.fileExists(atPath: p) ? p : nil
+    }
+
+    func refresh() {
+        installed = Set(LLMModels.all.filter { path(for: $0.id) != nil }.map { $0.id })
+    }
+
+    func download(_ m: LLMModelInfo) {
+        guard downloadingID == nil else { return }
+        error = nil
+        progress = 0
+        downloadingID = m.id
+        let t = session.downloadTask(with: m.url)
+        task = t
+        t.resume()
+    }
+
+    func cancel() {
+        task?.cancel()
+    }
+
+    func remove(_ m: LLMModelInfo) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(m.file))
+        if UserDefaults.standard.string(forKey: "llmModelID") == m.id {
+            UserDefaults.standard.set("qwen25-0.5b", forKey: "llmModelID")
+        }
+        refresh()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        if totalBytesExpectedToWrite > 0 {
+            progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        guard let id = downloadingID else { return }
+        let m = LLMModels.info(id)
+        let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        let attrs = try? FileManager.default.attributesOfItem(atPath: location.path)
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        guard code == 200, size > 50_000_000 else {
+            error = "Не удалось скачать модель (код \(code))"
+            return
+        }
+        let dest = dir.appendingPathComponent(m.file)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: location, to: dest)
+        } catch {
+            self.error = "Не удалось сохранить GGUF-файл"
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError err: Error?) {
+        if let e = err, (e as NSError).code != NSURLErrorCancelled {
+            error = "Ошибка загрузки ИИ: \(e.localizedDescription)"
+        }
+        downloadingID = nil
+        progress = 0
+        self.task = nil
+        refresh()
+    }
+}
+
+enum AITaskPreset: String, CaseIterable, Identifiable {
+    case summary = "Резюме"
+    case tasks = "Задачи"
+    case notes = "Конспект"
+    case polish = "Редактура"
+    case custom = "Свой вопрос"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .summary: return "text.alignleft"
+        case .tasks: return "checkmark.circle"
+        case .notes: return "book.closed"
+        case .polish: return "wand.and.stars"
+        case .custom: return "bubble.left.and.bubble.right"
+        }
+    }
+
+    var systemPrompt: String {
+        switch self {
+        case .summary:
+            return "Ты локальный ассистент в приложении диктофона. Сделай краткое и ясное резюме записи на русском языке в 3–5 пунктах. Опирайся строго на текст."
+        case .tasks:
+            return "Извлеки из текста конкретные задачи, поручения и договорённости маркированным списком. Если задач нет, напиши: «Задачи не упоминались»."
+        case .notes:
+            return "Структурируй расшифровку в аккуратный конспект с подзаголовками и ключевыми тезисами на русском языке."
+        case .polish:
+            return "Расставь знаки препинания, убери слова-паразиты и разбей текст на логические абзацы на русском языке, не меняя смысл."
+        case .custom:
+            return "Ответь на вопрос пользователя на русском языке, опираясь исключительно на приведённую расшифровку записи."
+        }
+    }
+
+    func makeUserPrompt(transcript: String, question: String) -> String {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self == .custom && !q.isEmpty {
+            return "Вопрос: \(q)\n\nРасшифровка записи:\n\(transcript)"
+        }
+        if !q.isEmpty {
+            return "Дополнительное уточнение: \(q)\n\nРасшифровка записи:\n\(transcript)"
+        }
+        return "Расшифровка записи:\n\(transcript)"
+    }
+}
+
+@MainActor
+final class LocalAIHub: ObservableObject {
+    static let shared = LocalAIHub()
+
+    @Published var isGenerating = false
+    @Published var activeRecID: String? = nil
+    @Published var streamingText = ""
+    @Published var errorMessage: String? = nil
+    @Published var activeConfig: AIExecutionConfig = AIExecutionConfig.resolve(preferred: .auto)
+
+    private let runner = LlamaRunner()
+    private let stopLock = NSLock()
+    private var stopRequested = false
+    private var currentTask: Task<Void, Never>?
+
+    init() {
+        refreshConfig()
+    }
+
+    var selectedModelID: String {
+        UserDefaults.standard.string(forKey: "llmModelID") ?? "qwen25-0.5b"
+    }
+
+    var preferredMode: AIPerformanceMode {
+        let raw = UserDefaults.standard.string(forKey: "aiPerfMode") ?? "auto"
+        return AIPerformanceMode(rawValue: raw) ?? .auto
+    }
+
+    var useGPU: Bool {
+        UserDefaults.standard.bool(forKey: "aiUseGPU")
+    }
+
+    var isAIEnabled: Bool {
+        UserDefaults.standard.object(forKey: "aiEnabled") as? Bool ?? true
+    }
+
+    var hasInstalledModel: Bool {
+        !LLMModelStore.shared.installed.isEmpty
+    }
+
+    var resolvedModelID: String? {
+        if LLMModelStore.shared.path(for: selectedModelID) != nil {
+            return selectedModelID
+        }
+        return LLMModels.all.first(where: { LLMModelStore.shared.path(for: $0.id) != nil })?.id
+    }
+
+    func refreshConfig() {
+        activeConfig = AIExecutionConfig.resolve(preferred: preferredMode)
+    }
+
+    private func setStop(_ flag: Bool) {
+        stopLock.lock()
+        stopRequested = flag
+        stopLock.unlock()
+    }
+
+    private func shouldStop() -> Bool {
+        stopLock.lock()
+        defer { stopLock.unlock() }
+        return stopRequested
+    }
+
+    func unloadModel() {
+        stop()
+        let r = runner
+        Task.detached(priority: .utility) {
+            r.unload()
+        }
+    }
+
+    func stop() {
+        setStop(true)
+        currentTask?.cancel()
+        currentTask = nil
+        isGenerating = false
+        activeRecID = nil
+    }
+
+    func autoSummarizeIfReady(recID: String, recorder: Recorder) {
+        guard isAIEnabled, !isGenerating, let mid = resolvedModelID else { return }
+        guard let rec = recorder.recs.first(where: { $0.id == recID }),
+              !rec.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              rec.meta.aiSummary.isEmpty else { return }
+        run(preset: .summary, recID: recID, transcript: rec.text, recorder: recorder, preferredModelID: mid)
+    }
+
+    func run(
+        preset: AITaskPreset,
+        recID: String,
+        transcript: String,
+        question: String = "",
+        recorder: Recorder,
+        preferredModelID: String? = nil
+    ) {
+        stop()
+        refreshConfig()
+        errorMessage = nil
+        streamingText = ""
+
+        let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            errorMessage = LocalAIError.emptyInput.localizedDescription
+            return
+        }
+
+        let targetModelID = preferredModelID ?? resolvedModelID
+        guard let mid = targetModelID, let modelPath = LLMModelStore.shared.path(for: mid) else {
+            errorMessage = "Сначала скачайте модель локального ИИ в Настройках."
+            return
+        }
+
+        let modelMeta = LLMModels.info(mid)
+        let cfg = activeConfig
+        // На слабом устройстве принудительно отключаем GPU-слои для стабильности памяти
+        let allowGPU = useGPU && !cfg.isWeakDevice
+        let sysPrompt = preset.systemPrompt
+        let usrPrompt = preset.makeUserPrompt(transcript: clean, question: question)
+        let localRunner = runner
+
+        setStop(false)
+        isGenerating = true
+        activeRecID = recID
+
+        currentTask = Task { [weak self] in
+            defer {
+                Task { @MainActor in
+                    self?.isGenerating = false
+                    self?.activeRecID = nil
+                }
+            }
+
+            do {
+                let finalResult = try await Task.detached(priority: .userInitiated) { [weak self] in
+                    try localRunner.load(path: modelPath, gpu: allowGPU)
+                    return try localRunner.generate(
+                        system: sysPrompt,
+                        user: usrPrompt,
+                        config: cfg,
+                        shouldStop: {
+                            Task.isCancelled || (self?.shouldStop() ?? true)
+                        },
+                        onText: { chunk in
+                            Task { @MainActor in
+                                self?.streamingText += chunk
+                            }
+                        }
+                    )
+                }.value
+
+                guard !Task.isCancelled, !(self?.shouldStop() ?? true), !finalResult.isEmpty else { return }
+
+                self?.streamingText = finalResult
+                recorder.updateMeta(recID) { m in
+                    if preset == .summary {
+                        m.aiSummary = finalResult
+                    }
+                    let artifact = AIArtifact(
+                        kind: preset.rawValue,
+                        prompt: question,
+                        result: finalResult,
+                        modelName: modelMeta.title
+                    )
+                    m.aiArtifacts.insert(artifact, at: 0)
+                    if m.aiArtifacts.count > 12 {
+                        m.aiArtifacts = Array(m.aiArtifacts.prefix(12))
+                    }
+                }
+            } catch {
+                if !Task.isCancelled && !(self?.shouldStop() ?? true) {
+                    self?.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+}
+
+
+// MARK: - Карточка записи в списке (обновлённый дизайн v1.0)
+
 struct RecRow: View {
     let item: Rec
     let busy: Bool
@@ -1734,7 +2136,7 @@ struct RecRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 if item.meta.favorite {
                     Image(systemName: "star.fill")
@@ -1745,14 +2147,34 @@ struct RecRow: View {
                     .font(Theme.serif(18, .bold))
                     .foregroundColor(Theme.text)
                     .lineLimit(1)
+                Spacer(minLength: 4)
+                if !item.meta.aiSummary.isEmpty || !item.meta.aiArtifacts.isEmpty {
+                    HStack(spacing: 3) {
+                        Image(systemName: "sparkles")
+                        Text("ИИ")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Theme.accentSoft))
+                }
             }
+
             Text(subtitle)
                 .font(.footnote)
                 .foregroundColor(Theme.muted)
+
             if busy {
                 ProgressView(value: progress).tint(Theme.accent)
             }
-            if !item.text.isEmpty {
+
+            if !item.meta.aiSummary.isEmpty {
+                Text(item.meta.aiSummary)
+                    .font(Theme.serif(15))
+                    .foregroundColor(Theme.text.opacity(0.88))
+                    .lineLimit(2)
+            } else if !item.text.isEmpty {
                 Text(item.text)
                     .font(Theme.serif(15))
                     .foregroundColor(Theme.muted)
@@ -1763,8 +2185,17 @@ struct RecRow: View {
                     .foregroundColor(Theme.muted)
             }
         }
-        .padding(.vertical, 6)
-        .padding(.bottom, item.meta.parts > 1 ? 12 : 0)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Theme.line, lineWidth: 0.8)
+                )
+        )
+        .padding(.bottom, item.meta.parts > 1 ? 10 : 0)
         .background(StackBack(show: item.meta.parts > 1))
     }
 }
@@ -1773,21 +2204,26 @@ struct RecRow: View {
 
 struct RecorderView: View {
     @StateObject private var r = Recorder()
+    @ObservedObject private var aiHub = LocalAIHub.shared
+    @ObservedObject private var llmStore = LLMModelStore.shared
     @State private var query = ""
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var onlyFav = false
+    @State private var onlyWithAI = false
     @State private var subjectFilter = ""
     @State private var started = false
 
     private var filtered: [Rec] {
         r.recs.filter { rec in
             if onlyFav && !rec.meta.favorite { return false }
+            if onlyWithAI && rec.meta.aiSummary.isEmpty && rec.meta.aiArtifacts.isEmpty { return false }
             if !subjectFilter.isEmpty && rec.meta.subject != subjectFilter { return false }
             if query.isEmpty { return true }
             return rec.text.localizedCaseInsensitiveContains(query)
                 || rec.title.localizedCaseInsensitiveContains(query)
                 || rec.meta.subject.localizedCaseInsensitiveContains(query)
+                || rec.meta.aiSummary.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -1828,6 +2264,10 @@ struct RecorderView: View {
             ZStack(alignment: .bottom) {
                 Background()
                 List {
+                    aiQuickBanner
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+
                     if !r.phrase.isEmpty {
                         phraseBlock
                             .listRowBackground(Color.clear)
@@ -1854,11 +2294,16 @@ struct RecorderView: View {
                             .listRowSeparator(.hidden)
 
                         ForEach(g.items) { item in
-                            NavigationLink(destination: DetailView(r: r, id: item.id)) {
+                            ZStack {
+                                NavigationLink(destination: DetailView(r: r, id: item.id)) {
+                                    EmptyView()
+                                }
+                                .opacity(0)
                                 RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
                             }
                             .listRowBackground(Color.clear)
-                            .listRowSeparatorTint(Theme.line)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
                                     r.updateMeta(item.id) { $0.favorite.toggle() }
@@ -1878,12 +2323,12 @@ struct RecorderView: View {
                     }
 
                     Color.clear
-                        .frame(height: 90)
+                        .frame(height: 96)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
-                .searchable(text: $query, prompt: "Поиск по тексту")
+                .searchable(text: $query, prompt: "Поиск по тексту и резюме")
 
                 recordButton
             }
@@ -1931,6 +2376,59 @@ struct RecorderView: View {
         }
     }
 
+    private var aiQuickBanner: some View {
+        Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: aiHub.isAIEnabled ? "sparkles" : "cpu")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Theme.accentSoft))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if !aiHub.isAIEnabled {
+                        Text("Локальный ИИ отключён")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Theme.text)
+                        Text("Нажмите, чтобы включить или выбрать режим")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                    } else if let mid = aiHub.resolvedModelID {
+                        Text("ИИ готов · \(LLMModels.info(mid).title)")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Theme.text)
+                        Text("Режим: \(aiHub.activeConfig.resolvedMode.title) · ОЗУ \(String(format: "%.1f", aiHub.activeConfig.deviceRAMGB)) ГБ")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                    } else {
+                        Text("Подключите локальный ИИ (Qwen 2.5)")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Theme.text)
+                        Text("Скачайте лёгкую модель 398 МБ в Настройках — работает офлайн")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Theme.muted)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Theme.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Theme.line, lineWidth: 0.8)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var recordButton: some View {
         Button {
             r.toggle()
@@ -1957,6 +2455,11 @@ struct RecorderView: View {
                 onlyFav.toggle()
             } label: {
                 Label("Только избранное", systemImage: onlyFav ? "checkmark" : "star")
+            }
+            Button {
+                onlyWithAI.toggle()
+            } label: {
+                Label("С разбором ИИ", systemImage: onlyWithAI ? "checkmark" : "sparkles")
             }
             Divider()
             Button("Все предметы") { subjectFilter = "" }
@@ -2122,17 +2625,27 @@ struct RecordingView: View {
     }
 }
 
-// MARK: - Экран записи (чтение)
+
+// MARK: - Экран записи (чтение + ИИ-студия)
 
 struct DetailView: View {
     @ObservedObject var r: Recorder
+    @ObservedObject private var aiHub = LocalAIHub.shared
     let id: String
+
+    @State private var activeTab = 0 // 0 = Расшифровка, 1 = ИИ-разбор
+    @State private var selectedPreset: AITaskPreset = .summary
+    @State private var customQuestion = ""
+    @State private var copiedAI = false
+
     @State private var shareItem: ShareItem? = nil
     @State private var confirmDelete = false
     @State private var confirmAudio = false
     @State private var showRename = false
     @State private var confirmBackups = false
     @AppStorage("textSize") private var textSize = 18
+    @AppStorage("aiEnabled") private var aiEnabled = true
+    @AppStorage("aiPerfMode") private var aiPerfMode = "auto"
     @Environment(\.presentationMode) private var presentation
 
     private var item: Rec? { r.recs.first(where: { $0.id == id }) }
@@ -2151,13 +2664,31 @@ struct DetailView: View {
                             .foregroundColor(Theme.muted)
                         backupsRow(item)
                         marksRow(item)
+
                         if r.busyID == id {
                             ProgressView(value: r.progress).tint(Theme.accent)
                             Text(r.status)
                                 .font(.footnote)
                                 .foregroundColor(Theme.muted)
                         }
-                        transcript(item)
+
+                        if !item.text.isEmpty {
+                            Picker("Раздел", selection: $activeTab) {
+                                Text("Расшифровка").tag(0)
+                                Text(item.meta.aiArtifacts.isEmpty ? "ИИ-разбор" : "ИИ-разбор (\(item.meta.aiArtifacts.count))").tag(1)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        if activeTab == 1 && !item.text.isEmpty {
+                            aiStudioSection(item)
+                        } else {
+                            if !item.meta.aiSummary.isEmpty {
+                                summaryCallout(item.meta.aiSummary)
+                            }
+                            transcript(item)
+                        }
+
                         Color.clear.frame(height: 130)
                     }
                     .padding(.horizontal, 20)
@@ -2168,6 +2699,11 @@ struct DetailView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            if aiHub.activeRecID == id {
+                aiHub.stop()
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button {
@@ -2186,7 +2722,7 @@ struct DetailView: View {
                     Menu {
                         Button("Текст (.txt)") { share("txt") }
                         Button("Субтитры (.srt)") { share("srt") }
-                        Button("Markdown (.md)") { share("md") }
+                        Button("Markdown с ИИ (.md)") { share("md") }
                     } label: {
                         Label("Поделиться…", systemImage: "square.and.arrow.up")
                     }
@@ -2255,6 +2791,211 @@ struct DetailView: View {
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Текст останется, но послушать запись будет нельзя.")
+        }
+    }
+
+    private func summaryCallout(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("КРАТКОЕ РЕЗЮМЕ ИИ", systemImage: "sparkles")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(Theme.accent)
+                Spacer()
+                Button("Открыть студию") {
+                    activeTab = 1
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.accent)
+            }
+            Text(text)
+                .font(Theme.serif(16))
+                .foregroundColor(Theme.text)
+                .lineSpacing(4)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.accentSoft))
+    }
+
+    @ViewBuilder
+    private func aiStudioSection(_ item: Rec) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Переключатель режима прямо на экране
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Локальный ИИ (офлайн)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Theme.text)
+                    Text(aiEnabled ? "Режим: \(aiHub.activeConfig.resolvedMode.title)" : "ИИ выключен в переключателе")
+                        .font(.caption)
+                        .foregroundColor(Theme.muted)
+                }
+                Spacer()
+                Toggle("", isOn: $aiEnabled)
+                    .labelsHidden()
+                    .tint(Theme.accent)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
+
+            if aiEnabled {
+                // Быстрый переключатель мощности для старых/новых iPhone
+                Picker("Мощность", selection: $aiPerfMode) {
+                    Text("Авто").tag("auto")
+                    Text("Лёгкий").tag("lite")
+                    Text("Баланс").tag("balanced")
+                    Text("Макс").tag("full")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: aiPerfMode) { _ in
+                    aiHub.refreshConfig()
+                }
+
+                // Сетка сценариев
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(AITaskPreset.allCases) { preset in
+                        let isSel = selectedPreset == preset
+                        Button {
+                            selectedPreset = preset
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: preset.icon)
+                                    .font(.caption)
+                                Text(preset.rawValue)
+                                    .font(.footnote.weight(.semibold))
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .foregroundColor(isSel ? Theme.accent : Theme.text)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(isSel ? Theme.accentSoft : Theme.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(isSel ? Theme.accent : Theme.line, lineWidth: isSel ? 1.4 : 0.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                TextField(
+                    selectedPreset == .custom ? "Введите вопрос по этой записи…" : "Уточнение (необязательно)…",
+                    text: $customQuestion
+                )
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 0.8))
+
+                HStack(spacing: 10) {
+                    Button {
+                        aiHub.run(
+                            preset: selectedPreset,
+                            recID: id,
+                            transcript: item.text,
+                            question: customQuestion,
+                            recorder: r
+                        )
+                    } label: {
+                        HStack(spacing: 8) {
+                            if aiHub.isGenerating && aiHub.activeRecID == id {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "sparkles")
+                            }
+                            Text(aiHub.isGenerating && aiHub.activeRecID == id ? "Обрабатываю…" : "Запустить ИИ")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Theme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(aiHub.isGenerating)
+
+                    if aiHub.isGenerating && aiHub.activeRecID == id {
+                        Button("Стоп") {
+                            aiHub.stop()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Theme.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Theme.accentSoft))
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let err = aiHub.errorMessage {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.1)))
+                }
+
+                // Потоковый вывод во время генерации
+                if aiHub.isGenerating && aiHub.activeRecID == id && !aiHub.streamingText.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ГЕНЕРАЦИЯ В РЕАЛЬНОМ ВРЕМЕНИ")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(Theme.accent)
+                        Text(aiHub.streamingText)
+                            .font(Theme.serif(CGFloat(textSize)))
+                            .lineSpacing(5)
+                            .foregroundColor(Theme.text)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.surface))
+                }
+
+                // Сохранённые результаты ИИ для этой записи
+                ForEach(item.meta.aiArtifacts) { art in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label(art.kind, systemImage: "sparkles")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(Theme.accent)
+                            Spacer()
+                            Button {
+                                UIPasteboard.general.string = art.result
+                                copiedAI = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedAI = false }
+                            } label: {
+                                Label(copiedAI ? "Скопировано" : "Копировать", systemImage: copiedAI ? "checkmark" : "doc.on.doc")
+                                    .font(.caption)
+                                    .foregroundColor(Theme.muted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if !art.prompt.isEmpty {
+                            Text("Запрос: «\(art.prompt)»")
+                                .font(.caption)
+                                .foregroundColor(Theme.muted)
+                        }
+                        Text(art.result)
+                            .font(Theme.serif(CGFloat(textSize)))
+                            .lineSpacing(5)
+                            .foregroundColor(Theme.text)
+                            .textSelection(.enabled)
+                        Text(art.modelName)
+                            .font(.caption2)
+                            .foregroundColor(Theme.muted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Theme.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 0.8))
+                    )
+                }
+            }
         }
     }
 
@@ -2502,14 +3243,23 @@ struct RenameSheet: View {
     }
 }
 
-// MARK: - Настройки
+
+// MARK: - Настройки (Whisper + Локальный ИИ)
 
 struct SettingsView: View {
     @ObservedObject var r: Recorder
     @ObservedObject private var store = ModelStore.shared
+    @ObservedObject private var llmStore = LLMModelStore.shared
+    @ObservedObject private var aiHub = LocalAIHub.shared
     @Environment(\.presentationMode) private var presentation
 
     @AppStorage("modelID") private var modelID = "base"
+    @AppStorage("llmModelID") private var llmModelID = "qwen25-0.5b"
+    @AppStorage("aiEnabled") private var aiEnabled = true
+    @AppStorage("aiPerfMode") private var aiPerfMode = "auto"
+    @AppStorage("aiUseGPU") private var aiUseGPU = false
+    @AppStorage("autoAISummary") private var autoAISummary = false
+
     @AppStorage("lang") private var lang = "ru"
     @AppStorage("auto") private var auto = true
     @AppStorage("tsInTxt") private var tsInTxt = false
@@ -2546,8 +3296,8 @@ struct SettingsView: View {
     private func warned(_ m: ModelInfo) -> Bool { deviceGB < m.warnBelow }
 
     private var version: String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        return "Бета \(v)"
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        return "Версия \(v)"
     }
 
     var body: some View {
@@ -2555,6 +3305,7 @@ struct SettingsView: View {
             ZStack {
                 Background()
                 Form {
+                    localAISection
                     modelSection
                     transcribeSection
                     recordSection
@@ -2585,10 +3336,97 @@ struct SettingsView: View {
         }
     }
 
-    // Модель
+    // Локальный ИИ (Qwen 2.5)
+
+    private var localAISection: some View {
+        Section(
+            header: Text("Локальный ИИ (резюме и задачи)"),
+            footer: VStack(alignment: .leading, spacing: 4) {
+                if let e = llmStore.error {
+                    Text(e).foregroundColor(.red)
+                }
+                Text("Для старых iPhone (2–3 ГБ ОЗУ) выбирайте Qwen 2.5 · 0.5B и режим «Лёгкий» или «Авто» — он работает на CPU без перегрузки памяти.")
+            }
+        ) {
+            Toggle("Включить локальный ИИ", isOn: $aiEnabled)
+
+            if aiEnabled {
+                Picker("Режим работы", selection: $aiPerfMode) {
+                    ForEach(AIPerformanceMode.allCases) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                }
+                .onChange(of: aiPerfMode) { _ in
+                    aiHub.refreshConfig()
+                }
+
+                Toggle("Ускорение GPU (только для новых iPhone)", isOn: $aiUseGPU)
+                Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
+
+                ForEach(LLMModels.all) { m in
+                    llmModelRow(m)
+                }
+
+                Button("Выгрузить модель ИИ из памяти") {
+                    aiHub.unloadModel()
+                }
+                .foregroundColor(Theme.accent)
+            }
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private func llmModelRow(_ m: LLMModelInfo) -> some View {
+        let tooHeavy = deviceGB < m.minRAMGB
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: llmModelID == m.id ? "largecircle.fill.circle" : "circle")
+                    .foregroundColor(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(m.title) · \(m.sizeMB) МБ")
+                        .font(.subheadline.weight(.semibold))
+                    Text(tooHeavy ? "\(m.note) (На этом iPhone мало ОЗУ, возможен вылет)" : m.note)
+                        .font(.footnote)
+                        .foregroundColor(tooHeavy ? .orange : .secondary)
+                }
+                Spacer()
+                llmModelAction(m)
+            }
+            if llmStore.downloadingID == m.id {
+                ProgressView(value: llmStore.progress).tint(Theme.accent)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if llmStore.installed.contains(m.id) {
+                llmModelID = m.id
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func llmModelAction(_ m: LLMModelInfo) -> some View {
+        if llmStore.downloadingID == m.id {
+            Button("Отмена") { llmStore.cancel() }
+                .buttonStyle(.borderless)
+        } else if llmStore.installed.contains(m.id) {
+            Button {
+                llmStore.remove(m)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+        } else {
+            Button("Скачать") { llmStore.download(m) }
+                .buttonStyle(.borderless)
+                .disabled(llmStore.downloadingID != nil)
+        }
+    }
+
+    // Модель Whisper
 
     private var modelSection: some View {
-        Section(header: Text("Модель расшифровки"), footer: modelFooter) {
+        Section(header: Text("Модель расшифровки речи"), footer: modelFooter) {
             ForEach(Models.all) { m in
                 modelRow(m)
             }
