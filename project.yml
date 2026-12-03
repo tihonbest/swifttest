@@ -3,35 +3,26 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "15.0"
+
 packages:
   whisper:
     path: whisper.cpp
   llama:
     path: llama.cpp
-targets:
-  LocalAI:
-    type: framework
-    platform: iOS
-    sources:
-      - LocalAI
-    dependencies:
-      - package: llama
-        product: LlamaFramework
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.demo.localai
-        SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1"
-        DEFINES_MODULE: YES
 
+targets:
   Demo:
     type: application
     platform: iOS
-    sources: [Sources, Resources]
+    sources:
+      - Sources
+      - Resources
+      - LocalAI
     dependencies:
       - package: whisper
         product: whisper
-      - target: LocalAI
+      - package: llama
+        product: LlamaFramework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.demo
