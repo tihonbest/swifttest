@@ -46,7 +46,6 @@ jobs:
 
       - name: Prepare llama.cpp b5046 Swift package
         run: |
-          mkdir -p llama.cpp/Sources/LlamaBridge
           cat > llama.cpp/Package.swift << 'PKG'
           // swift-tools-version:5.10
           import PackageDescription
@@ -71,9 +70,6 @@ jobs:
               ]
           )
           PKG
-          cat > llama.cpp/Sources/LlamaBridge/Exports.swift << 'SWIFT'
-          @_exported import LlamaFramework
-          SWIFT
 
       - name: Download model (base, quantized)
         run: |
