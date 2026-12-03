@@ -44,6 +44,37 @@ jobs:
           )
           PKG
 
+      - name: Prepare llama.cpp b5046 Swift package
+        run: |
+          mkdir -p llama.cpp/Sources/llama
+          cat > llama.cpp/Package.swift << 'PKG'
+          // swift-tools-version:5.10
+          import PackageDescription
+
+          let package = Package(
+              name: "llama",
+              platforms: [.iOS(.v14), .macOS(.v12)],
+              products: [
+                  .library(name: "llama", targets: ["llama"])
+              ],
+              targets: [
+                  .binaryTarget(
+                      name: "LlamaFramework",
+                      url: "https://github.com/ggml-org/llama.cpp/releases/download/b5046/llama-b5046-xcframework.zip",
+                      checksum: "c19be78b5f00d8d29a25da41042cb7afa094cbf6280a225abe614b03b20029ab"
+                  ),
+                  .target(
+                      name: "llama",
+                      dependencies: ["LlamaFramework"],
+                      path: "Sources/llama"
+                  )
+              ]
+          )
+          PKG
+          cat > llama.cpp/Sources/llama/Exports.swift << 'SWIFT'
+          @_exported import LlamaFramework
+          SWIFT
+
       - name: Download model (base, quantized)
         run: |
           mkdir -p Resources
@@ -79,7 +110,6 @@ jobs:
           let grad = CGGradient(colorsSpace: cs, colors: [c1, c2] as CFArray, locations: [0, 1])!
           ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [])
           let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
-          let soft = CGColor(red: 1, green: 1, blue: 1, alpha: 0.45)
           ctx.setLineCap(.round)
           ctx.setFillColor(white)
           ctx.addPath(CGPath(roundedRect: CGRect(x: 392, y: 430, width: 240, height: 380), cornerWidth: 120, cornerHeight: 120, transform: nil))
@@ -107,6 +137,12 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Demo.xcodeproj \
+            -scheme Demo
 
       - name: Build (unsigned)
         run: |
