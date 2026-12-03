@@ -1,1 +1,254 @@
+import Foundation
+import llama
 
+// Тонкая обёртка над llama.cpp (сборка b5046) в отдельном фреймворке LocalAI,
+// чтобы не смешиваться с whisper.cpp v1.6.0: у них разные версии ggml.
+
+public enum LocalAIError: LocalizedError {
+    case loadFailed
+    case contextFailed
+    case tokenizeFailed
+    case promptTooLong(tokens: Int, maxAllowed: Int)
+    case emptyInput
+
+    public var errorDescription: String? {
+        switch self {
+        case .loadFailed:
+            return "Не удалось загрузить файл модели ИИ в память."
+        case .contextFailed:
+            return "Недостаточно памяти для запуска контекста ИИ. Попробуйте режим «Лёгкий»."
+        case .tokenizeFailed:
+            return "Ошибка подготовки текста для модели."
+        case .promptTooLong(let tokens, let maxAllowed):
+            return "Текст слишком большой (\(tokens) токенов, лимит \(maxAllowed)). Будет обработан сокращённый фрагмент."
+        case .emptyInput:
+            return "Нет текста для обработки."
+        }
+    }
+}
+
+public enum AIPerformanceMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case lite = "lite"
+    case balanced = "balanced"
+    case full = "full"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .auto: return "Авто (под телефон)"
+        case .lite: return "Лёгкий (старый iPhone)"
+        case .balanced: return "Сбалансированный"
+        case .full: return "Максимум"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .auto: return "Сам подбирает окно контекста и потоки под объём ОЗУ"
+        case .lite: return "Контекст 1024, 2 потока CPU, минимум памяти — работает даже на 2–3 ГБ ОЗУ"
+        case .balanced: return "Контекст 2048, 4 потока CPU, оптимально для 3–4 ГБ ОЗУ"
+        case .full: return "Контекст 4096, до 6 потоков, длинные ответы"
+        }
+    }
+}
+
+public struct AIExecutionConfig: Equatable, Sendable {
+    public let resolvedMode: AIPerformanceMode
+    public let contextSize: UInt32
+    public let batchSize: UInt32
+    public let maxTokens: Int
+    public let threads: Int
+    public let maxInputChars: Int
+    public let deviceRAMGB: Double
+    public let isWeakDevice: Bool
+
+    public static func resolve(preferred: AIPerformanceMode) -> AIExecutionConfig {
+        let ramGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let isWeak = ramGB < 3.6 || cores <= 4
+
+        let effective: AIPerformanceMode
+        if preferred == .auto {
+            if ramGB < 3.5 {
+                effective = .lite
+            } else if ramGB < 5.5 {
+                effective = .balanced
+            } else {
+                effective = .full
+            }
+        } else {
+            effective = preferred
+        }
+
+        switch effective {
+        case .lite, .auto:
+            return AIExecutionConfig(
+                resolvedMode: .lite,
+                contextSize: 1024,
+                batchSize: 128,
+                maxTokens: 220,
+                threads: max(1, min(2, cores - 1)),
+                maxInputChars: 2200,
+                deviceRAMGB: ramGB,
+                isWeakDevice: isWeak
+            )
+        case .balanced:
+            return AIExecutionConfig(
+                resolvedMode: .balanced,
+                contextSize: 2048,
+                batchSize: 256,
+                maxTokens: 420,
+                threads: max(2, min(4, cores - 1)),
+                maxInputChars: 4800,
+                deviceRAMGB: ramGB,
+                isWeakDevice: isWeak
+            )
+        case .full:
+            return AIExecutionConfig(
+                resolvedMode: .full,
+                contextSize: 4096,
+                batchSize: 512,
+                maxTokens: 768,
+                threads: max(2, min(6, cores - 1)),
+                maxInputChars: 10000,
+                deviceRAMGB: ramGB,
+                isWeakDevice: isWeak
+            )
+        }
+    }
+}
+
+public final class LlamaRunner {
+    private var model: OpaquePointer?
+    private var loadedPath: String?
+    private var loadedGPU = false
+    private static var backendReady = false
+
+    public init() {}
+
+    deinit {
+        unload()
+    }
+
+    public func unload() {
+        if let m = model {
+            llama_model_free(m)
+        }
+        model = nil
+        loadedPath = nil
+    }
+
+    public func load(path: String, gpu: Bool = false) throws {
+        if model != nil && loadedPath == path && loadedGPU == gpu { return }
+        unload()
+        if !LlamaRunner.backendReady {
+            llama_backend_init()
+            LlamaRunner.backendReady = true
+        }
+        var mp = llama_model_default_params()
+        mp.n_gpu_layers = gpu ? 99 : 0
+        // mmap помогает старым iPhone не держать всю модель в dirty RAM одновременно
+        mp.use_mmap = true
+        mp.use_mlock = false
+        guard let m = llama_model_load_from_file(path, mp) else {
+            throw LocalAIError.loadFailed
+        }
+        model = m
+        loadedPath = path
+        loadedGPU = gpu
+    }
+
+    public func generate(
+        system: String,
+        user: String,
+        config: AIExecutionConfig,
+        shouldStop: @escaping () -> Bool,
+        onText: @escaping (String) -> Void
+    ) throws -> String {
+        guard let model = model else { throw LocalAIError.loadFailed }
+        guard let vocab = llama_model_get_vocab(model) else { throw LocalAIError.loadFailed }
+
+        let safeUser = String(user.prefix(config.maxInputChars))
+        let prompt = "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(safeUser)<|im_end|>\n<|im_start|>assistant\n"
+
+        let byteCount = prompt.utf8.count
+        var tokens = [llama_token](repeating: 0, count: byteCount + 16)
+        var n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
+        if n < 0 {
+            tokens = [llama_token](repeating: 0, count: Int(-n) + 16)
+            n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
+        }
+        guard n > 0 else { throw LocalAIError.tokenizeFailed }
+        tokens = Array(tokens.prefix(Int(n)))
+
+        let maxPromptTokens = max(256, Int(config.contextSize) - config.maxTokens - 32)
+        if tokens.count > maxPromptTokens {
+            // Обрезаем вход по токенам, сохраняя хвост (</user> + assistant)
+            let suffix = Array(tokens.suffix(24))
+            let headCount = max(64, maxPromptTokens - suffix.count)
+            tokens = Array(tokens.prefix(headCount)) + suffix
+        }
+
+        var cp = llama_context_default_params()
+        cp.n_ctx = config.contextSize
+        cp.n_batch = config.batchSize
+        cp.n_threads = Int32(config.threads)
+        cp.n_threads_batch = Int32(config.threads)
+
+        guard let ctx = llama_init_from_model(model, cp) else {
+            throw LocalAIError.contextFailed
+        }
+        defer { llama_free(ctx) }
+
+        let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
+        defer { llama_sampler_free(smpl) }
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9, 1))
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.3))
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
+
+        let step = max(1, Int(config.batchSize))
+        var pos = 0
+        while pos < tokens.count {
+            if shouldStop() { return "" }
+            let end = min(tokens.count, pos + step)
+            var slice = Array(tokens[pos..<end])
+            let rc = slice.withUnsafeMutableBufferPointer { buf -> Int32 in
+                llama_decode(ctx, llama_batch_get_one(buf.baseAddress, Int32(buf.count)))
+            }
+            if rc != 0 { throw LocalAIError.contextFailed }
+            pos = end
+        }
+
+        var out = ""
+        var bytes: [UInt8] = []
+        var generated = 0
+        while generated < config.maxTokens {
+            if shouldStop() { break }
+            var tok = llama_sampler_sample(smpl, ctx, -1)
+            if llama_vocab_is_eog(vocab, tok) { break }
+
+            var piece = [CChar](repeating: 0, count: 64)
+            let len = llama_token_to_piece(vocab, tok, &piece, 64, 0, true)
+            if len > 0 {
+                bytes.append(contentsOf: piece[0..<Int(len)].map { UInt8(bitPattern: $0) })
+                if let s = String(bytes: bytes, encoding: .utf8) {
+                    out += s
+                    onText(s)
+                    bytes.removeAll()
+                } else if bytes.count > 8 {
+                    bytes.removeAll()
+                }
+            }
+            generated += 1
+
+            let rc = withUnsafeMutablePointer(to: &tok) { p -> Int32 in
+                llama_decode(ctx, llama_batch_get_one(p, 1))
+            }
+            if rc != 0 { break }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
