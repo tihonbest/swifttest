@@ -27,7 +27,7 @@ jobs:
                       name: "whisper",
                       path: ".",
                       exclude: [
-                          "bindings", "cmake", "coreml", "examples", "extra", "models",
+                          "bindings", "cmake", "coreml", "examples", "models",
                           "samples", "tests", "CMakeLists.txt", "Makefile",
                           "ggml-cuda.cu", "ggml-cuda.h", "ggml-metal.m", "ggml-metal.metal"
                       ],
