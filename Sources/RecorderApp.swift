@@ -4,7 +4,6 @@ import UIKit
 import UserNotifications
 import LocalAuthentication
 import whisper
-import LocalAI
 
 // MARK: - Приложение (версия 1.0 + Local AI)
 
@@ -1468,7 +1467,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func notifyDone(_ id: String) {
         if UserDefaults.standard.bool(forKey: "autoAISummary") {
-            LocalAIHub.shared.autoSummarizeIfReady(recID: id, recorder: self)
+            Task { @MainActor in
+                LocalAIHub.shared.autoSummarizeIfReady(recID: id, recorder: self)
+            }
         }
         guard notifyOn else { return }
         let c = UNMutableNotificationContent()
@@ -1940,6 +1941,13 @@ enum AITaskPreset: String, CaseIterable, Identifiable {
     }
 }
 
+final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func set(_ v: Bool) { lock.lock(); flag = v; lock.unlock() }
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+}
+
 @MainActor
 final class LocalAIHub: ObservableObject {
     static let shared = LocalAIHub()
@@ -1951,8 +1959,7 @@ final class LocalAIHub: ObservableObject {
     @Published var activeConfig: AIExecutionConfig = AIExecutionConfig.resolve(preferred: .auto)
 
     private let runner = LlamaRunner()
-    private let stopLock = NSLock()
-    private var stopRequested = false
+    private let stopFlag = StopFlag()
     private var currentTask: Task<Void, Never>?
 
     init() {
@@ -1992,15 +1999,11 @@ final class LocalAIHub: ObservableObject {
     }
 
     private func setStop(_ flag: Bool) {
-        stopLock.lock()
-        stopRequested = flag
-        stopLock.unlock()
+        stopFlag.set(flag)
     }
 
     private func shouldStop() -> Bool {
-        stopLock.lock()
-        defer { stopLock.unlock() }
-        return stopRequested
+        stopFlag.value
     }
 
     func unloadModel() {
@@ -2059,6 +2062,7 @@ final class LocalAIHub: ObservableObject {
         let sysPrompt = preset.systemPrompt
         let usrPrompt = preset.makeUserPrompt(transcript: clean, question: question)
         let localRunner = runner
+        let flag = stopFlag
 
         setStop(false)
         isGenerating = true
@@ -2073,14 +2077,14 @@ final class LocalAIHub: ObservableObject {
             }
 
             do {
-                let finalResult = try await Task.detached(priority: .userInitiated) { [weak self] in
+                let finalResult: String = try await Task.detached(priority: .userInitiated) { [weak self] () throws -> String in
                     try localRunner.load(path: modelPath, gpu: allowGPU)
                     return try localRunner.generate(
                         system: sysPrompt,
                         user: usrPrompt,
                         config: cfg,
                         shouldStop: {
-                            Task.isCancelled || (self?.shouldStop() ?? true)
+                            Task.isCancelled || flag.value
                         },
                         onText: { chunk in
                             Task { @MainActor in
