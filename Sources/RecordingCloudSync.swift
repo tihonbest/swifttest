@@ -50,7 +50,7 @@ final class RecordingCloudSync: ObservableObject {
                 at: cloudURL.appendingPathComponent(".metadata", isDirectory: true),
                 withIntermediateDirectories: true
             )
-            Store.migrateLocalRecords(to: cloudURL)
+            Store.prepareCloudStorage()
             isAvailable = true
             status = "iCloud Drive подключён"
             startMetadataQuery()
