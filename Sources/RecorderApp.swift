@@ -36,6 +36,17 @@ struct RootView: View {
     @State private var locked = UserDefaults.standard.bool(forKey: "lock")
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
+    @AppStorage("accentColor") private var accentColor = 0
+
+    private var selectedAccent: Color {
+        switch accentColor {
+        case 1: return Color(uiColor: Theme.ui(0x2563EB, 0x60A5FA))
+        case 2: return Color(uiColor: Theme.ui(0x16845B, 0x4ADE80))
+        case 3: return Color(uiColor: Theme.ui(0x7C3AED, 0xA78BFA))
+        case 4: return Color(uiColor: Theme.ui(0xD97706, 0xFBBF24))
+        default: return Color(uiColor: Theme.ui(0xC2185B, 0xF06292))
+        }
+    }
 
     private var scheme: ColorScheme? {
         switch theme {
@@ -51,6 +62,8 @@ struct RootView: View {
             if locked { LockView(unlock: unlock) }
         }
         .preferredColorScheme(scheme)
+        .tint(selectedAccent)
+        .animation(.easeInOut(duration: 0.22), value: accentColor)
         .onAppear { if locked { unlock() } }
         .onChange(of: phase) { p in
             if p == .background && UserDefaults.standard.bool(forKey: "lock") { locked = true }
