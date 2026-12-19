@@ -20,7 +20,7 @@ targets:
       - LocalAI
     dependencies:
       - package: whisper
-        product: whisper
+        product: WhisperBridge
       - package: llama
         product: LlamaFramework
     settings:
