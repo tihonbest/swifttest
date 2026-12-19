@@ -264,24 +264,11 @@ struct Rec: Identifiable {
 }
 
 enum Store {
-    static let iCloudContainerID = "iCloud.com.example.demo"
-
-    static var localDocs: URL {
+     static var localDocs: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
-    static var cloudDocs: URL? {
-        guard FileManager.default.ubiquityIdentityToken != nil,
-              let root = FileManager.default.url(forUbiquityContainerIdentifier: iCloudContainerID) else {
-            return nil
-        }
-        return root.appendingPathComponent("Documents", isDirectory: true)
-    }
-
-    /// Use the shared iCloud Drive folder when available; otherwise keep all data local.
-    static var docs: URL {
-        cloudDocs ?? localDocs
-    }
+    static var docs: URL { localDocs }
 
     static var metaDir: URL {
         let d = docs.appendingPathComponent(".metadata", isDirectory: true)
@@ -289,42 +276,7 @@ enum Store {
         return d
     }
 
-    /// One-time, non-destructive migration of existing recordings and metadata.
-    static func prepareCloudStorage() {
-        guard let cloud = cloudDocs else { return }
-        do {
-            try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
-            let cloudMeta = cloud.appendingPathComponent(".metadata", isDirectory: true)
-            try FileManager.default.createDirectory(at: cloudMeta, withIntermediateDirectories: true)
-
-            let oldMeta = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("Meta", isDirectory: true)
-
-            let localFiles = (try? FileManager.default.contentsOfDirectory(
-                at: localDocs, includingPropertiesForKeys: nil
-            )) ?? []
-            for source in localFiles where ["wav", "txt"].contains(source.pathExtension.lowercased()) {
-                let destination = cloud.appendingPathComponent(source.lastPathComponent)
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.copyItem(at: source, to: destination)
-                }
-            }
-
-            let oldMetadataFiles = (try? FileManager.default.contentsOfDirectory(
-                at: oldMeta, includingPropertiesForKeys: nil
-            )) ?? []
-            for source in oldMetadataFiles where source.pathExtension.lowercased() == "json" {
-                let destination = cloudMeta.appendingPathComponent(source.lastPathComponent)
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.copyItem(at: source, to: destination)
-                }
-            }
-        } catch {
-            NSLog("iCloud migration failed: %@", error.localizedDescription)
-        }
-    }
-
-    static func wav(_ id: String) -> URL { docs.appendingPathComponent(id + ".wav") }
+     static func wav(_ id: String) -> URL { docs.appendingPathComponent(id + ".wav") }
     static func txt(_ id: String) -> URL { docs.appendingPathComponent(id + ".txt") }
     static func json(_ id: String) -> URL { metaDir.appendingPathComponent(id + ".json") }
 
@@ -884,9 +836,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.addObserver(self, selector: #selector(onBattery),
                                                name: UIDevice.batteryStateDidChangeNotification, object: nil)
-        Store.prepareCloudStorage()
-        RecordingCloudSync.shared.activate()
-        reload()
+         reload()
         autoClean()
         recoverSessions()
         purgeBackups()
@@ -2249,8 +2199,7 @@ struct RecorderView: View {
     @StateObject private var r = Recorder()
     @ObservedObject private var aiHub = LocalAIHub.shared
     @ObservedObject private var llmStore = LLMModelStore.shared
-    @ObservedObject private var cloudSync = RecordingCloudSync.shared
-    @State private var query = ""
+     @State private var query = ""
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var onlyFav = false
@@ -2391,11 +2340,7 @@ struct RecorderView: View {
             }
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
-        .onReceive(NotificationCenter.default.publisher(for: .recordingCloudDidUpdate)) { _ in
-            r.reload()
-        }
-        .onAppear {
-            cloudSync.refresh()
+         .onAppear {
             if !started {
                 started = true
                 let ud = UserDefaults.standard
@@ -2524,24 +2469,7 @@ struct RecorderView: View {
             Text(r.status)
                 .font(.footnote)
                 .foregroundColor(Theme.muted)
-            HStack(spacing: 6) {
-                Image(systemName: cloudSync.isAvailable ? "icloud" : "icloud.slash")
-                    .foregroundColor(cloudSync.isAvailable ? Theme.accent : Theme.muted)
-                Text(cloudSync.status)
-                    .foregroundColor(Theme.muted)
-                Spacer()
-                Button {
-                    cloudSync.refresh()
-                    r.reload()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .foregroundColor(Theme.accent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Обновить синхронизацию iCloud")
-            }
-            .font(.caption)
-            if r.busy {
+             if r.busy {
                 ProgressView(value: r.progress).tint(Theme.accent)
             }
             if r.queueCount > 0 {
