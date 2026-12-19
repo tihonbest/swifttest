@@ -477,9 +477,10 @@ final class WhisperEngine {
     func transcribe(samples: [Float], language: String, offset: Double, threads: Int) -> [Seg] {
         guard let engine = engine, !samples.isEmpty else { return [] }
 
-        let rows = samples.withUnsafeBufferPointer { buffer in
-            engine.transcribeSamples(
-                buffer.baseAddress,
+        let rows = samples.withUnsafeBufferPointer { buffer -> [[String: Any]] in
+            guard let baseAddress = buffer.baseAddress else { return [] }
+            return engine.transcribeSamples(
+                baseAddress,
                 count: Int32(buffer.count),
                 language: language,
                 threads: threads
