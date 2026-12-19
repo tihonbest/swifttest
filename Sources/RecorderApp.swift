@@ -264,15 +264,64 @@ struct Rec: Identifiable {
 }
 
 enum Store {
-    static var docs: URL {
+    static let iCloudContainerID = "iCloud.com.example.demo"
+
+    static var localDocs: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
+    static var cloudDocs: URL? {
+        guard FileManager.default.ubiquityIdentityToken != nil,
+              let root = FileManager.default.url(forUbiquityContainerIdentifier: iCloudContainerID) else {
+            return nil
+        }
+        return root.appendingPathComponent("Documents", isDirectory: true)
+    }
+
+    /// Use the shared iCloud Drive folder when available; otherwise keep all data local.
+    static var docs: URL {
+        cloudDocs ?? localDocs
+    }
+
     static var metaDir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let d = base.appendingPathComponent("Meta", isDirectory: true)
+        let d = docs.appendingPathComponent(".metadata", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
+    }
+
+    /// One-time, non-destructive migration of existing recordings and metadata.
+    static func prepareCloudStorage() {
+        guard let cloud = cloudDocs else { return }
+        do {
+            try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+            let cloudMeta = cloud.appendingPathComponent(".metadata", isDirectory: true)
+            try FileManager.default.createDirectory(at: cloudMeta, withIntermediateDirectories: true)
+
+            let oldMeta = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Meta", isDirectory: true)
+
+            let localFiles = (try? FileManager.default.contentsOfDirectory(
+                at: localDocs, includingPropertiesForKeys: nil
+            )) ?? []
+            for source in localFiles where ["wav", "txt"].contains(source.pathExtension.lowercased()) {
+                let destination = cloud.appendingPathComponent(source.lastPathComponent)
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.copyItem(at: source, to: destination)
+                }
+            }
+
+            let oldMetadataFiles = (try? FileManager.default.contentsOfDirectory(
+                at: oldMeta, includingPropertiesForKeys: nil
+            )) ?? []
+            for source in oldMetadataFiles where source.pathExtension.lowercased() == "json" {
+                let destination = cloudMeta.appendingPathComponent(source.lastPathComponent)
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.copyItem(at: source, to: destination)
+                }
+            }
+        } catch {
+            NSLog("iCloud migration failed: %@", error.localizedDescription)
+        }
     }
 
     static func wav(_ id: String) -> URL { docs.appendingPathComponent(id + ".wav") }
