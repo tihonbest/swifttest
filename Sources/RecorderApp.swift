@@ -2249,6 +2249,7 @@ struct RecorderView: View {
     @StateObject private var r = Recorder()
     @ObservedObject private var aiHub = LocalAIHub.shared
     @ObservedObject private var llmStore = LLMModelStore.shared
+    @ObservedObject private var cloudSync = RecordingCloudSync.shared
     @State private var query = ""
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
@@ -2390,7 +2391,11 @@ struct RecorderView: View {
             }
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
+        .onReceive(NotificationCenter.default.publisher(for: .recordingCloudDidUpdate)) { _ in
+            r.reload()
+        }
         .onAppear {
+            cloudSync.refresh()
             if !started {
                 started = true
                 let ud = UserDefaults.standard
@@ -2519,6 +2524,23 @@ struct RecorderView: View {
             Text(r.status)
                 .font(.footnote)
                 .foregroundColor(Theme.muted)
+            HStack(spacing: 6) {
+                Image(systemName: cloudSync.isAvailable ? "icloud" : "icloud.slash")
+                    .foregroundColor(cloudSync.isAvailable ? Theme.accent : Theme.muted)
+                Text(cloudSync.status)
+                    .foregroundColor(Theme.muted)
+                Spacer()
+                Button {
+                    cloudSync.refresh()
+                    r.reload()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .foregroundColor(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Обновить синхронизацию iCloud")
+            }
+            .font(.caption)
             if r.busy {
                 ProgressView(value: r.progress).tint(Theme.accent)
             }
