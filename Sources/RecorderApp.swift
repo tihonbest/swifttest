@@ -2222,6 +2222,7 @@ struct RecorderView: View {
     @ObservedObject private var aiHub = LocalAIHub.shared
     @ObservedObject private var llmStore = LLMModelStore.shared
      @State private var query = ""
+    @AppStorage("compactRows") private var compactRows = false
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var onlyFav = false
@@ -2318,7 +2319,13 @@ struct RecorderView: View {
                             }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowInsets(EdgeInsets(
+                                top: compactRows ? 2 : 7,
+                                leading: 16,
+                                bottom: compactRows ? 2 : 7,
+                                trailing: 16
+                            ))
+                            .animation(.easeInOut(duration: 0.18), value: compactRows)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
                                     r.updateMeta(item.id) { $0.favorite.toggle() }
@@ -3318,6 +3325,7 @@ struct SettingsView: View {
     @AppStorage("theme") private var theme = 0
     @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("textSize") private var textSize = 18
+    @AppStorage("compactRows") private var compactRows = false
     @AppStorage("notifyOn") private var notifyOn = true
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("cleanDays") private var cleanDays = 0
@@ -3621,6 +3629,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.menu)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
+            Toggle("Компактный список записей", isOn: $compactRows)
             Text("Так будет выглядеть расшифровка лекции.")
                 .font(Theme.serif(CGFloat(textSize)))
         }
