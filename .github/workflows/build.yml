@@ -21,7 +21,10 @@ jobs:
           let package = Package(
               name: "whisper",
               platforms: [.iOS(.v14), .macOS(.v12)],
-              products: [.library(name: "whisper", targets: ["whisper"])],
+              products: [
+                  .library(name: "whisper", targets: ["whisper"]),
+                  .library(name: "WhisperBridge", targets: ["WhisperBridge"])
+              ],
               targets: [
                   .target(
                       name: "whisper",
@@ -38,6 +41,12 @@ jobs:
                           .define("GGML_USE_ACCELERATE")
                       ],
                       linkerSettings: [.linkedFramework("Accelerate")]
+                  ),
+                  .target(
+                      name: "WhisperBridge",
+                      dependencies: ["whisper"],
+                      path: "WhisperBridge",
+                      publicHeadersPath: "include"
                   )
               ],
               cxxLanguageStandard: .cxx11
