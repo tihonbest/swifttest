@@ -1,5 +1,5 @@
 #import "WhisperBridge.h"
-#import <whisper/whisper.h>
+#import "whisper.h"
 
 @implementation WBWhisperEngine {
     struct whisper_context *_context;
@@ -15,16 +15,16 @@
     params.use_gpu = false;
     _context = whisper_init_from_file_with_params(path.fileSystemRepresentation, params);
 
-    if (_context == nullptr) {
+    if (_context == NULL) {
         return nil;
     }
     return self;
 }
 
 - (void)dealloc {
-    if (_context != nullptr) {
+    if (_context != NULL) {
         whisper_free(_context);
-        _context = nullptr;
+        _context = NULL;
     }
 }
 
@@ -32,7 +32,7 @@
                                                          count:(int32_t)count
                                                       language:(NSString *)language
                                                        threads:(NSInteger)threads {
-    if (_context == nullptr || samples == nullptr || count <= 0) {
+    if (_context == NULL || samples == NULL || count <= 0) {
         return @[];
     }
 
@@ -57,7 +57,7 @@
 
     for (int i = 0; i < segments; i++) {
         const char *rawText = whisper_full_get_segment_text(_context, i);
-        if (rawText == nullptr) {
+        if (rawText == NULL) {
             continue;
         }
 
