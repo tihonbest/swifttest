@@ -2338,7 +2338,7 @@ struct RecorderView: View {
                 }
             }
         }
-        .navigationViewStyle(.stack)
+        .navigationViewStyle(DoubleColumnNavigationViewStyle())
         .onAppear {
             if !started {
                 started = true
