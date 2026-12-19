@@ -3,7 +3,7 @@ import AVFoundation
 import UIKit
 import UserNotifications
 import LocalAuthentication
-import whisper
+import WhisperBridge
 
 // MARK: - Приложение (версия 1.0 + Local AI)
 
@@ -459,57 +459,44 @@ enum EngineError: Error {
 }
 
 final class WhisperEngine {
-    private var ctx: OpaquePointer?
+    private var engine: WBWhisperEngine?
     private var loadedPath: String?
 
     func load(path: String) throws {
-        if ctx != nil && loadedPath == path { return }
-        if let c = ctx {
-            whisper_free(c)
-            ctx = nil
-            loadedPath = nil
-        }
-        var p = whisper_context_default_params()
-        p.use_gpu = false
-        guard let c = whisper_init_from_file_with_params(path, p) else {
+        if engine != nil && loadedPath == path { return }
+        engine = nil
+        loadedPath = nil
+
+        guard let loaded = WBWhisperEngine(modelPath: path) else {
             throw EngineError.loadFailed
         }
-        ctx = c
+        engine = loaded
         loadedPath = path
     }
 
     func transcribe(samples: [Float], language: String, offset: Double, threads: Int) -> [Seg] {
-        guard let ctx = ctx else { return [] }
-        var out: [Seg] = []
-        language.withCString { lang in
-            var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
-            params.print_realtime = false
-            params.print_progress = false
-            params.print_timestamps = false
-            params.print_special = false
-            params.translate = false
-            params.language = lang
-            params.n_threads = Int32(threads)
-            params.no_context = true
-            let rc = samples.withUnsafeBufferPointer { buf in
-                whisper_full(ctx, params, buf.baseAddress, Int32(buf.count))
-            }
-            if rc == 0 {
-                let n = whisper_full_n_segments(ctx)
-                var i: Int32 = 0
-                while i < n {
-                    if let c = whisper_full_get_segment_text(ctx, i) {
-                        let t = String(cString: c).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !t.isEmpty {
-                            let t0 = Double(whisper_full_get_segment_t0(ctx, i)) / 100.0
-                            out.append(Seg(t: offset + t0, s: t))
-                        }
-                    }
-                    i += 1
-                }
-            }
+        guard let engine = engine, !samples.isEmpty else { return [] }
+
+        let rows = samples.withUnsafeBufferPointer { buffer in
+            engine.transcribeSamples(
+                buffer.baseAddress,
+                count: Int32(buffer.count),
+                language: language,
+                threads: threads
+            )
         }
-        return out
+
+        return rows.compactMap { row in
+            guard
+                let text = row["text"] as? String,
+                let start = row["start"] as? NSNumber
+            else {
+                return nil
+            }
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { return nil }
+            return Seg(t: offset + start.doubleValue, s: cleaned)
+        }
     }
 }
 
