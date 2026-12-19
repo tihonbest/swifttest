@@ -120,8 +120,17 @@ enum Theme {
     static let text = Color(uiColor: uiText)
     static let muted = Color(uiColor: ui(0x7A706A, 0xA39A92))
     static let line = Color(uiColor: ui(0xE8DFD4, 0x3A3330))
-    static let accent = Color(uiColor: ui(0xC2185B, 0xF06292))
-    static let accentSoft = Color(uiColor: ui(0xF8E1EA, 0x3D2230))
+    // Цвет акцента можно менять в настройках без перезапуска приложения.
+    static var accent: Color {
+        switch UserDefaults.standard.integer(forKey: "accentColor") {
+        case 1: return Color(uiColor: ui(0x2563EB, 0x60A5FA)) // Синий
+        case 2: return Color(uiColor: ui(0x16845B, 0x4ADE80)) // Зелёный
+        case 3: return Color(uiColor: ui(0x7C3AED, 0xA78BFA)) // Фиолетовый
+        case 4: return Color(uiColor: ui(0xD97706, 0xFBBF24)) // Янтарный
+        default: return Color(uiColor: ui(0xC2185B, 0xF06292)) // Розовый
+        }
+    }
+    static var accentSoft: Color { accent.opacity(0.14) }
 
     // PT Serif подключается при сборке; если файлов нет, берётся системный шрифт с засечками
     static let hasPT: Bool = UIFont.familyNames.contains("PT Serif")
@@ -3294,6 +3303,7 @@ struct SettingsView: View {
     @AppStorage("lowBatStop") private var lowBatStop = true
     @AppStorage("autoStart") private var autoStart = false
     @AppStorage("theme") private var theme = 0
+    @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("textSize") private var textSize = 18
     @AppStorage("notifyOn") private var notifyOn = true
     @AppStorage("keepAwake") private var keepAwake = true
@@ -3589,6 +3599,14 @@ struct SettingsView: View {
                 Text("Тёмная").tag(2)
             }
             .pickerStyle(.segmented)
+            Picker("Цвет акцента", selection: $accentColor) {
+                Text("Розовый").tag(0)
+                Text("Синий").tag(1)
+                Text("Зелёный").tag(2)
+                Text("Фиолетовый").tag(3)
+                Text("Янтарный").tag(4)
+            }
+            .pickerStyle(.menu)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
             Text("Так будет выглядеть расшифровка лекции.")
                 .font(Theme.serif(CGFloat(textSize)))
