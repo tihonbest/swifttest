@@ -34,7 +34,10 @@ jobs:
                       sources: ["ggml.c", "whisper.cpp", "ggml-alloc.c", "ggml-backend.c", "ggml-quants.c"],
                       publicHeadersPath: "spm-headers",
                       cSettings: [
-                          .unsafeFlags(["-Wno-shorten-64-to-32", "-O3", "-DNDEBUG"]),
+                          // Whisper and the prebuilt Llama XCFramework ship different GGML headers.
+                          // Compile Whisper's C sources without Clang modules so the two header
+                          // versions are not merged into conflicting module definitions.
+                          .unsafeFlags(["-Wno-shorten-64-to-32", "-O3", "-DNDEBUG", "-fno-modules"]),
                           .define("GGML_USE_ACCELERATE")
                       ],
                       linkerSettings: [.linkedFramework("Accelerate")]
