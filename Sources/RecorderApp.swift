@@ -2639,52 +2639,81 @@ struct DetailView: View {
     @AppStorage("aiEnabled") private var aiEnabled = true
     @AppStorage("aiPerfMode") private var aiPerfMode = "auto"
     @Environment(\.presentationMode) private var presentation
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var item: Rec? { r.recs.first(where: { $0.id == id }) }
+    private var isWideLayout: Bool { horizontalSizeClass == .regular }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Background()
             if let item = item {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(item.title)
-                            .font(Theme.serif(28, .bold))
-                            .foregroundColor(Theme.text)
-                        Text(metaLine(item))
-                            .font(.footnote)
-                            .foregroundColor(Theme.muted)
-                        backupsRow(item)
-                        marksRow(item)
-
-                        if r.busyID == id {
-                            ProgressView(value: r.progress).tint(Theme.accent)
-                            Text(r.status)
+                    VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.title)
+                                .font(Theme.serif(isWideLayout ? 34 : 28, .bold))
+                                .foregroundColor(Theme.text)
+                            Text(metaLine(item))
                                 .font(.footnote)
                                 .foregroundColor(Theme.muted)
-                        }
-
-                        if !item.text.isEmpty {
-                            Picker("Раздел", selection: $activeTab) {
-                                Text("Расшифровка").tag(0)
-                                Text(item.meta.aiArtifacts.isEmpty ? "ИИ-разбор" : "ИИ-разбор (\(item.meta.aiArtifacts.count))").tag(1)
+                            backupsRow(item)
+                            marksRow(item)
+                            if r.busyID == id {
+                                ProgressView(value: r.progress).tint(Theme.accent)
+                                Text(r.status)
+                                    .font(.footnote)
+                                    .foregroundColor(Theme.muted)
                             }
-                            .pickerStyle(.segmented)
                         }
 
-                        if activeTab == 1 && !item.text.isEmpty {
-                            aiStudioSection(item)
+                        if isWideLayout && !item.text.isEmpty {
+                            HStack(alignment: .top, spacing: 18) {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("РАСШИФРОВКА", systemImage: "text.alignleft")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundColor(Theme.accent)
+                                    if !item.meta.aiSummary.isEmpty {
+                                        summaryCallout(item.meta.aiSummary)
+                                    }
+                                    transcript(item)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                                .background(RoundedRectangle(cornerRadius: 18).fill(Theme.surface))
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("ИИ-СТУДИЯ", systemImage: "sparkles")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundColor(Theme.accent)
+                                    aiStudioSection(item)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                                .background(RoundedRectangle(cornerRadius: 18).fill(Theme.surface))
+                            }
                         } else {
-                            if !item.meta.aiSummary.isEmpty {
-                                summaryCallout(item.meta.aiSummary)
+                            if !item.text.isEmpty {
+                                Picker("Раздел", selection: $activeTab) {
+                                    Text("Расшифровка").tag(0)
+                                    Text(item.meta.aiArtifacts.isEmpty ? "ИИ-разбор" : "ИИ-разбор (\\(item.meta.aiArtifacts.count))").tag(1)
+                                }
+                                .pickerStyle(.segmented)
                             }
-                            transcript(item)
+                            if activeTab == 1 && !item.text.isEmpty {
+                                aiStudioSection(item)
+                            } else {
+                                if !item.meta.aiSummary.isEmpty {
+                                    summaryCallout(item.meta.aiSummary)
+                                }
+                                transcript(item)
+                            }
                         }
-
                         Color.clear.frame(height: 130)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .padding(.horizontal, isWideLayout ? 28 : 20)
+                    .padding(.top, 16)
+                    .frame(maxWidth: isWideLayout ? 1500 : .infinity)
+                    .frame(maxWidth: .infinity)
                 }
                 if item.hasAudio { playerBar(item) }
             }
