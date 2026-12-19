@@ -884,6 +884,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.addObserver(self, selector: #selector(onBattery),
                                                name: UIDevice.batteryStateDidChangeNotification, object: nil)
+        Store.prepareCloudStorage()
+        RecordingCloudSync.shared.activate()
         reload()
         autoClean()
         recoverSessions()
