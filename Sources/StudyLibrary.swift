@@ -12,7 +12,7 @@ struct StudyLibraryMetadata: Codable {
 final class StudyLibraryStore: ObservableObject {
     static let shared = StudyLibraryStore()
 
-    @Published private(set) var metadata: [String: StudyLibraryMetadata] = [:]
+    @Published private(set) var annotations: [String: StudyLibraryMetadata] = [:]
 
     private let fileManager = FileManager.default
 
@@ -28,20 +28,20 @@ final class StudyLibraryStore: ObservableObject {
     func reload() {
         guard let data = try? Data(contentsOf: storageURL),
               let decoded = try? JSONDecoder().decode([String: StudyLibraryMetadata].self, from: data) else {
-            metadata = [:]
+            annotations = [:]
             return
         }
-        metadata = decoded
+        annotations = decoded
     }
 
     func metadata(for id: String, fallbackSubject: String = "") -> StudyLibraryMetadata {
-        metadata[id] ?? StudyLibraryMetadata(subject: fallbackSubject, topic: "")
+        annotations[id] ?? StudyLibraryMetadata(subject: fallbackSubject, topic: "")
     }
 
     func update(id: String, subject: String, topic: String) {
         let cleanSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        metadata[id] = StudyLibraryMetadata(
+        annotations[id] = StudyLibraryMetadata(
             subject: cleanSubject.isEmpty ? "Без предмета" : cleanSubject,
             topic: cleanTopic,
             updatedAt: Date()
@@ -50,7 +50,7 @@ final class StudyLibraryStore: ObservableObject {
     }
 
     private func persist() {
-        guard let data = try? JSONEncoder().encode(metadata) else { return }
+        guard let data = try? JSONEncoder().encode(annotations) else { return }
         try? data.write(to: storageURL, options: .atomic)
     }
 }
@@ -76,7 +76,7 @@ private struct StudyLibraryItem: Identifiable {
     }
 }
 
-private struct StudyLibraryEditRoute: Identifiable {
+private struct StudyLibraryGroup: Identifiable {\n    let subject: String\n    let items: [StudyLibraryItem]\n    var id: String { subject }\n}\n\nprivate struct StudyLibraryEditRoute: Identifiable {
     let item: StudyLibraryItem
     var id: String { item.id }
 }
@@ -162,7 +162,7 @@ struct StudyLibraryView: View {
         }
     }
 
-    private var groupedItems: [(subject: String, items: [StudyLibraryItem])] {
+    private var groupedItems: [StudyLibraryGroup] {
         let groups = Dictionary(grouping: filteredItems) { item in
             let subject = library.metadata(for: item.id, fallbackSubject: item.fallbackSubject).subject
             return subject.isEmpty ? "Без предмета" : subject
@@ -186,7 +186,7 @@ struct StudyLibraryView: View {
                     if filteredItems.isEmpty {
                         emptyState
                     } else {
-                        ForEach(groupedItems, id: \.subject) { group in
+                        ForEach(groupedItems) { group in
                             subjectSection(group.subject, items: group.items)
                         }
                     }
