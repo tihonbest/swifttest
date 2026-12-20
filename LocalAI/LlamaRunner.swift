@@ -204,25 +204,43 @@ public final class LlamaRunner {
         guard let model = model else { throw LocalAIError.loadFailed }
         guard let vocab = llama_model_get_vocab(model) else { throw LocalAIError.loadFailed }
 
-        let safeUser = String(user.prefix(config.maxInputChars))
-        let prompt = "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(safeUser)<|im_end|>\n<|im_start|>assistant\n"
-
-        let byteCount = prompt.utf8.count
-        var tokens = [llama_token](repeating: 0, count: byteCount + 16)
-        var n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
-        if n < 0 {
-            tokens = [llama_token](repeating: 0, count: Int(-n) + 16)
-            n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
-        }
-        guard n > 0 else { throw LocalAIError.tokenizeFailed }
-        tokens = Array(tokens.prefix(Int(n)))
-
+        // Preserve the newest user text. The previous prefix + token splice could
+        // discard the actual question on the Lite profile while retaining stale context.
         let maxPromptTokens = max(256, Int(config.contextSize) - config.maxTokens - 32)
-        if tokens.count > maxPromptTokens {
-            // Обрезаем вход по токенам, сохраняя хвост (</user> + assistant)
-            let suffix = Array(tokens.suffix(24))
-            let headCount = max(64, maxPromptTokens - suffix.count)
-            tokens = Array(tokens.prefix(headCount)) + suffix
+        var systemLimit = min(system.count, 1_600)
+        var userLimit = min(user.count, config.maxInputChars)
+
+        func tokenizePrompt(systemText: String, userText: String) throws -> [llama_token] {
+            let prompt = "<|im_start|>system\\n\\(systemText)<|im_end|>\\n<|im_start|>user\\n\\(userText)<|im_end|>\\n<|im_start|>assistant\\n"
+            let byteCount = prompt.utf8.count
+            var buffer = [llama_token](repeating: 0, count: byteCount + 16)
+            var count = llama_tokenize(vocab, prompt, Int32(byteCount), &buffer, Int32(buffer.count), false, true)
+            if count < 0 {
+                buffer = [llama_token](repeating: 0, count: Int(-count) + 16)
+                count = llama_tokenize(vocab, prompt, Int32(byteCount), &buffer, Int32(buffer.count), false, true)
+            }
+            guard count > 0 else { throw LocalAIError.tokenizeFailed }
+            return Array(buffer.prefix(Int(count)))
+        }
+
+        var safeSystem = String(system.prefix(systemLimit))
+        var safeUser = String(user.suffix(userLimit))
+        var tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+
+        // Trim older instructions first, then older conversation history. Keep the
+        // end of the user prompt, where the newest question normally appears.
+        while tokens.count > maxPromptTokens && systemLimit > 320 {
+            systemLimit = max(320, systemLimit - 160)
+            safeSystem = String(system.prefix(systemLimit))
+            tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+        }
+        while tokens.count > maxPromptTokens && userLimit > 320 {
+            userLimit = max(320, userLimit - 160)
+            safeUser = String(user.suffix(userLimit))
+            tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+        }
+        guard tokens.count <= maxPromptTokens else {
+            throw LocalAIError.promptTooLong(tokens: tokens.count, maxAllowed: maxPromptTokens)
         }
 
         var cp = llama_context_default_params()
