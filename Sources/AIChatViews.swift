@@ -326,7 +326,11 @@ private struct AIChatConversationView: View {
                                     } else if aiHub.streamingText.isEmpty {
                                         Text("Думаю…").foregroundColor(Theme.muted)
                                     } else {
-                                        NotebookMarkdownView(markdown: aiHub.streamingText)
+                                        Text(aiHub.streamingText)
+                                            .font(.system(size: 16))
+                                            .foregroundColor(Theme.text)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -345,7 +349,8 @@ private struct AIChatConversationView: View {
                 }
                 .onChange(of: aiHub.streamingText) { _ in
                     if aiHub.isGenerating {
-                        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("streaming", anchor: .bottom) }
+                        // Avoid animating the entire scroll view for every streamed update.
+                        proxy.scrollTo("streaming", anchor: .bottom)
                     }
                 }
             }
