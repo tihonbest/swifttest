@@ -1881,6 +1881,7 @@ enum LLMModels {
     }
 }
 
+// Model files are validated and replaced only after a complete download.
 final class LLMModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static let shared = LLMModelStore()
 
