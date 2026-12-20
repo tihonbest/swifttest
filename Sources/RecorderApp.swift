@@ -2227,8 +2227,9 @@ final class LocalAIHub: ObservableObject {
 
         do {
             let rawTitle = try await Task.detached(priority: .utility) {
-                try localRunner.load(path: modelPath, gpu: useGPU)
                 return try localRunner.generate(
+                    path: modelPath,
+                    gpu: useGPU,
                     system: systemPrompt,
                     user: userPrompt,
                     config: titleConfig,
@@ -2331,8 +2332,9 @@ final class LocalAIHub: ObservableObject {
 
             do {
                 let finalResult: String = try await Task.detached(priority: .userInitiated) { [weak self] () throws -> String in
-                    try localRunner.load(path: modelPath, gpu: allowGPU)
                     return try localRunner.generate(
+                        path: modelPath,
+                        gpu: allowGPU,
                         system: sysPrompt,
                         user: usrPrompt,
                         config: cfg,
@@ -2425,8 +2427,9 @@ final class LocalAIHub: ObservableObject {
 
             do {
                 let result = try await Task.detached(priority: .userInitiated) { [weak self] () throws -> String in
-                    try localRunner.load(path: modelPath, gpu: allowGPU)
                     return try localRunner.generate(
+                        path: modelPath,
+                        gpu: allowGPU,
                         system: systemPrompt,
                         user: userPrompt,
                         config: cfg,
