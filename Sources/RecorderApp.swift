@@ -58,6 +58,7 @@ struct RootView: View {
     @AppStorage("theme") private var theme = 0
     @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("profileName") private var profileName = ""
 
     private var selectedAccent: Color {
         switch accentColor {
@@ -82,6 +83,10 @@ struct RootView: View {
             RecorderView()
             if !hasCompletedOnboarding {
                 FirstLaunchOnboardingView()
+                    .transition(.opacity)
+                    .zIndex(2)
+            } else if profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ProfileNameView()
                     .transition(.opacity)
                     .zIndex(2)
             } else if locked {
@@ -135,6 +140,66 @@ struct LockView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
             }
+        }
+    }
+}
+
+// MARK: - Имя пользователя после знакомства с приложением
+
+private struct ProfileNameView: View {
+    @AppStorage("profileName") private var profileName = ""
+    @State private var draft = ""
+
+    var body: some View {
+        ZStack {
+            Background()
+            VStack(spacing: 22) {
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 92, height: 92)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+
+                VStack(spacing: 9) {
+                    Text("Как к тебе обращаться?")
+                        .font(Theme.serif(30, .bold))
+                        .foregroundColor(Theme.text)
+                        .multilineTextAlignment(.center)
+                    Text("Мы будем использовать имя в приветствиях и персональных обзорах. Его можно изменить позже.")
+                        .font(Theme.serif(17))
+                        .foregroundColor(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 430)
+                }
+
+                TextField("Твоё имя", text: $draft)
+                    .textContentType(.givenName)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .font(Theme.serif(20))
+                    .padding(16)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                    .frame(maxWidth: 420)
+
+                Button {
+                    let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleaned.isEmpty else { return }
+                    profileName = String(cleaned.prefix(40))
+                } label: {
+                    Text("Продолжить")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 420)
+                        .frame(height: 54)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -2710,64 +2775,224 @@ private struct WelcomeShortcutCard: View {
 
 private struct WelcomeWorkspaceView: View {
     let onOpenNotebooks: () -> Void
+    let records: [Rec]
+    let phrase: String
+
+    @AppStorage("profileName") private var profileName = ""
+    @ObservedObject private var chatStore = AIChatStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var now = Date()
+    @State private var settled = false
+    @State private var greetingVariant = 0
+
+    private var todayRecords: [Rec] {
+        records.filter { rec in
+            guard let date = rec.date else { return false }
+            return Calendar.current.isDateInToday(date)
+        }
+    }
+
+    private var pendingTranscriptions: Int {
+        todayRecords.filter { $0.hasAudio && !$0.done }.count
+    }
+
+    private var latestAssistantThought: String? {
+        for chat in chatStore.chats.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            if let message = chat.messages.last(where: { $0.role == .assistant }) {
+                let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { return String(text.prefix(180)) }
+            }
+        }
+        return nil
+    }
+
+    private var timeGreeting: String {
+        let hour = Calendar.current.component(.hour, from: now)
+        let greeting: String
+        switch hour {
+        case 5..<12: greeting = "Доброе утро"
+        case 12..<18: greeting = "Добрый день"
+        case 18..<23: greeting = "Добрый вечер"
+        default: greeting = "Спокойной ночи"
+        }
+        return "\(greeting), \(profileName)!"
+    }
+
+    private var contextualGreeting: String {
+        let variants = [
+            "Рад, что ты снова здесь. Продолжим с того места, где остановились?",
+            "Твоё пространство для идей и знаний уже готово.",
+            "Новый заход — новая возможность разобраться в чём-то интересном."
+        ]
+        if let recentChat = chatStore.chats.first, !recentChat.messages.isEmpty {
+            return "В последнем чате: «\(recentChat.title)». Можно продолжить эту тему или начать новую."
+        }
+        return variants[greetingVariant % variants.count]
+    }
+
+    private var eveningPhraseVisible: Bool {
+        Calendar.current.component(.hour, from: now) >= 19 && !phrase.isEmpty
+    }
 
     var body: some View {
         ZStack {
             Background()
-            VStack(spacing: 22) {
-                Spacer(minLength: 24)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(timeGreeting)
+                            .font(Theme.serif(settled ? 27 : 34, .bold))
+                            .foregroundColor(Theme.text)
+                        Text(contextualGreeting)
+                            .font(Theme.serif(16))
+                            .foregroundColor(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, settled ? 8 : 42)
+                    .animation(.spring(response: 0.75, dampingFraction: 0.86), value: settled)
 
-                Image(systemName: "waveform")
-                    .font(.system(size: 31, weight: .light))
-                    .foregroundColor(Theme.accent)
-                    .frame(width: 72, height: 72)
-                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Мой день")
+                                .font(Theme.serif(27, .bold))
+                                .foregroundColor(Theme.text)
+                            Spacer()
+                            Text(Fmt.day.string(from: now))
+                                .font(.caption)
+                                .foregroundColor(Theme.muted)
+                        }
 
-                VStack(spacing: 10) {
-                    Text("Добро пожаловать")
-                        .font(Theme.serif(34, .bold))
-                        .foregroundColor(Theme.text)
-                        .multilineTextAlignment(.center)
+                        HStack(spacing: 12) {
+                            dayMetric(value: "\(todayRecords.count)", title: "Записей", symbol: "waveform")
+                            dayMetric(value: "\(pendingTranscriptions)", title: "Ждут текста", symbol: "text.magnifyingglass")
+                        }
 
-                    Text("Твоё пространство для учёбы, идей и новых открытий.")
-                        .font(Theme.serif(18))
+                        if let latest = todayRecords.first {
+                            HStack(spacing: 12) {
+                                Image(systemName: "waveform")
+                                    .foregroundColor(Theme.accent)
+                                    .frame(width: 38, height: 38)
+                                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Последняя запись")
+                                        .font(.caption)
+                                        .foregroundColor(Theme.muted)
+                                    Text(latest.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(Theme.text)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .padding(13)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                        }
+
+                        if let thought = latestAssistantThought {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Последняя важная мысль", systemImage: "lightbulb")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Theme.accent)
+                                Text(thought)
+                                    .font(Theme.serif(15))
+                                    .foregroundColor(Theme.text)
+                                    .lineLimit(4)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                        }
+
+                        if eveningPhraseVisible {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Фраза дня", systemImage: "quote.opening")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Theme.accent)
+                                Text("«\(phrase)»")
+                                    .font(Theme.serif(17, .medium))
+                                    .foregroundColor(Theme.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(15)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .opacity(settled ? 1 : 0)
+                    .offset(y: settled ? 0 : 18)
+                    .animation(.easeOut(duration: 0.55), value: settled)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Продолжить")
+                            .font(Theme.serif(21, .bold))
+                            .foregroundColor(Theme.text)
+                        NavigationLink(destination: AIChatListView()) {
+                            WelcomeShortcutCard(symbol: "sparkles", title: "Обсудить с ИИ", subtitle: "Задавай вопросы и разбирай сложные темы")
+                        }
+                        .buttonStyle(.plain)
+                        Button(action: onOpenNotebooks) {
+                            WelcomeShortcutCard(symbol: "book.closed", title: "Открыть конспекты", subtitle: "Пиши от руки и собирай учебные материалы")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(settled ? 1 : 0)
+                    .animation(.easeOut(duration: 0.55).delay(0.08), value: settled)
+
+                    Text("Выбери запись слева или продолжи работу с материалами.")
+                        .font(.footnote)
                         .foregroundColor(Theme.muted)
+                        .frame(maxWidth: .infinity)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
+                        .padding(.top, 2)
                 }
-
-                VStack(spacing: 10) {
-                    NavigationLink(destination: AIChatListView()) {
-                        WelcomeShortcutCard(
-                            symbol: "sparkles",
-                            title: "Обсудить с ИИ",
-                            subtitle: "Задавай вопросы и разбирай сложные темы"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    Button(action: onOpenNotebooks) {
-                        WelcomeShortcutCard(
-                            symbol: "book.closed",
-                            title: "Открыть конспекты",
-                            subtitle: "Пиши от руки и собирай учебные материалы"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-                .frame(maxWidth: 520)
-
-                Text("Выбери запись слева или начни с одного из разделов.")
-                    .font(.footnote)
-                    .foregroundColor(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 2)
-
-                Spacer(minLength: 24)
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(28)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onAppear {
+            now = Date()
+            greetingVariant = UserDefaults.standard.integer(forKey: "welcomeGreetingVariant")
+            UserDefaults.standard.set(greetingVariant + 1, forKey: "welcomeGreetingVariant")
+            withAnimation(.spring(response: 0.8, dampingFraction: 0.86).delay(0.65)) {
+                settled = true
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { now = Date() }
+        }
+        .task {
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+    }
+
+    private func dayMetric(value: String, title: String, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(Theme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value)
+                    .font(Theme.serif(23, .bold))
+                    .foregroundColor(Theme.text)
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
     }
 }
 
@@ -2845,12 +3070,6 @@ struct RecorderView: View {
             ZStack(alignment: .bottom) {
                 Background()
                 List {
-                    if !r.phrase.isEmpty {
-                        phraseBlock
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-
                     statusRow
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -2943,7 +3162,7 @@ struct RecorderView: View {
                     }
                 }
             }
-            WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true })
+            WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true }, records: r.recs, phrase: r.phrase)
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
          .onAppear {
