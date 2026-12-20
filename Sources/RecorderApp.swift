@@ -2877,6 +2877,33 @@ struct RecorderView: View {
 
 // MARK: - Экран записи (на весь экран)
 
+private struct RecordingPulseIndicator: View {
+    @Environment(\\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathing = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Theme.accent.opacity(0.16))
+                .frame(width: 20, height: 20)
+                .scaleEffect(reduceMotion ? 1 : (breathing ? 1.45 : 0.82))
+                .opacity(reduceMotion ? 1 : (breathing ? 0.28 : 0.9))
+            Circle()
+                .fill(Theme.accent)
+                .frame(width: 8, height: 8)
+                .shadow(color: Theme.accent.opacity(0.55), radius: 5)
+        }
+        .frame(width: 20, height: 20)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                breathing = true
+            }
+        }
+        .accessibilityLabel("Индикатор активной записи")
+    }
+}
+
 struct RecordingView: View {
     @ObservedObject var r: Recorder
 
@@ -2885,8 +2912,8 @@ struct RecordingView: View {
             Background()
             VStack(spacing: 30) {
                 Spacer()
-                HStack(spacing: 8) {
-                    Circle().fill(Theme.accent).frame(width: 9, height: 9)
+                HStack(spacing: 9) {
+                    RecordingPulseIndicator()
                     Text("ИДЁТ ЗАПИСЬ")
                         .font(.caption.weight(.bold))
                         .kerning(1.5)
@@ -2895,7 +2922,10 @@ struct RecordingView: View {
                 Text(Fmt.duration(r.elapsed))
                     .font(.system(size: 68, weight: .light).monospacedDigit())
                     .foregroundColor(Theme.text)
+                    .contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.18), value: r.elapsed)
                 waveform
+                    .padding(.horizontal, 24)
                 if r.battery >= 0 {
                     Text("Заряд \(r.battery)%")
                         .font(.footnote)
@@ -2927,14 +2957,36 @@ struct RecordingView: View {
     }
 
     private var waveform: some View {
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(Array(r.levels.enumerated()), id: \.offset) { pair in
-                Capsule()
-                    .fill(Theme.accent)
-                    .frame(width: 4, height: max(4, 80 * pair.element))
+        VStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(Array(r.levels.enumerated()), id: \.offset) { pair in
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Theme.accent.opacity(0.48), Theme.accent, Theme.accent.opacity(0.72)],
+                                startPoint: .bottom,
+                                endPoint: .top
+                            )
+                        )
+                        .frame(width: 4, height: max(4, 76 * pair.element))
+                        .animation(.easeOut(duration: 0.12), value: pair.element)
+                }
             }
+            .frame(height: 80)
+            .frame(maxWidth: .infinity)
+            .background {
+                Capsule()
+                    .fill(Theme.accent.opacity(0.045))
+                    .frame(height: 1)
+            }
+            Text(r.level > 0.035 ? "ЗВУК ПОСТУПАЕТ" : "ОЖИДАНИЕ ЗВУКА")
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .tracking(1.8)
+                .foregroundColor(Theme.muted)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: r.level > 0.035)
         }
-        .frame(height: 80)
+        .frame(height: 104)
     }
 
     private var markButton: some View {
