@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import Vision
 import AVFoundation
+import UIKit
 
 
 private struct AIChatCameraPicker: UIViewControllerRepresentable {
@@ -292,7 +293,7 @@ private struct AIChatConversationView: View {
     }
 
     private var modelSupportsThinking: Bool {
-        aiHub.selectedModelID.lowercased().hasPrefix("qwen3")
+        (aiHub.resolvedModelID ?? "").lowercased().hasPrefix("qwen3")
     }
 
     var body: some View {
