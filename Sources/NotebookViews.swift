@@ -106,10 +106,13 @@ final class NotebookStore: ObservableObject {
 
     func updatePaper(_ style: String, in id: UUID, pageID: UUID? = nil) {
         update(id) { notebook in
-            notebook.paperStyle = style
             if let pageID = pageID,
                let pageIndex = notebook.pages.firstIndex(where: { $0.id == pageID }) {
+                // A page-specific template must not silently change the default
+                // template used when the user creates the next page.
                 notebook.pages[pageIndex].paperStyle = style
+            } else {
+                notebook.paperStyle = style
             }
         }
     }
@@ -123,11 +126,17 @@ final class NotebookStore: ObservableObject {
 
     func delete(_ id: UUID) {
         do {
-            try fm.removeItem(at: folder(id))
-            try fm.removeItem(at: metadataURL(id))
+            let drawingFolder = folder(id)
+            let metadataFile = metadataURL(id)
+            if fm.fileExists(atPath: drawingFolder.path) {
+                try fm.removeItem(at: drawingFolder)
+            }
+            if fm.fileExists(atPath: metadataFile.path) {
+                try fm.removeItem(at: metadataFile)
+            }
             notebooks.removeAll { $0.id == id }
         } catch {
-            lastError = "Не удалось удалить конспект. Попробуйте ещё раз."
+            lastError = "Не удалось удалить конспект. Проверьте свободное место и попробуйте ещё раз."
             reload()
         }
     }
