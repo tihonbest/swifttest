@@ -9,6 +9,7 @@ struct StudyLabArtifact: Codable, Identifiable {
     var kind: String
     var markdown: String
     var createdAt: Date = Date()
+    var sourceID: String? = nil
 }
 
 @MainActor
@@ -72,6 +73,7 @@ struct StudyLabView: View {
     @State private var generatedTitle = ""
     @State private var generatedMarkdown = ""
     @State private var generatedSourceTitle = ""
+    @State private var generatedSourceID: String?
     @State private var errorText: String?
     @State private var savedItemToDelete: StudyLabArtifact?
 
@@ -354,7 +356,8 @@ struct StudyLabView: View {
                         title: title.isEmpty ? "\(source.title) · \(kindTitle)" : title,
                         sourceTitle: generatedSourceTitle.isEmpty ? source.title : generatedSourceTitle,
                         kind: selectedKind,
-                        markdown: generatedMarkdown
+                        markdown: generatedMarkdown,
+                        sourceID: generatedSourceID
                     ))
                 } label: {
                     Label("Сохранить в лаборатории", systemImage: "bookmark")
@@ -389,6 +392,7 @@ struct StudyLabView: View {
                     generatedSourceTitle = item.sourceTitle
                     selectedKind = item.kind
                     generatedMarkdown = item.markdown
+                    generatedSourceID = item.sourceID
                 } label: {
                     HStack(spacing: 11) {
                         Image(systemName: iconForKind(item.kind))
@@ -446,6 +450,7 @@ struct StudyLabView: View {
         generatedMarkdown = ""
         generatedTitle = ""
         generatedSourceTitle = source.title
+        generatedSourceID = source.id
 
         let instruction: String
         switch selectedKind {
