@@ -188,7 +188,7 @@ struct NotebookLibraryView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
-                                    Button("Переименовать", systemImage: "pencil") {
+                                    Button {
                                         newTitle = notebook.title
                                         openedNotebook = notebook.id
                                     }
@@ -313,10 +313,10 @@ struct NotebookEditorView: View {
                             .onSubmit { store.rename(notebookID, title: title) }
                         Spacer()
                         Menu {
-                            Button("Чистый лист", systemImage: "doc") { setPaper("blank") }
-                            Button("В линейку", systemImage: "text.alignleft") { setPaper("ruled") }
-                            Button("В клетку", systemImage: "grid") { setPaper("grid") }
-                            Button("В точку", systemImage: "circle.grid.3x3") { setPaper("dots") }
+                            Button { setPaper("blank") } label: { Label("Чистый лист", systemImage: "doc") }
+                            Button { setPaper("ruled") } label: { Label("В линейку", systemImage: "text.alignleft") }
+                            Button { setPaper("grid") } label: { Label("В клетку", systemImage: "grid") }
+                            Button { setPaper("dots") } label: { Label("В точку", systemImage: "circle.grid.3x3") }
                         } label: {
                             Image(systemName: "doc.text")
                                 .font(.title3)
