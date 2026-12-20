@@ -2200,6 +2200,86 @@ final class LocalAIHub: ObservableObject {
             }
         }
     }
+
+    // Runs local AI tasks on recognized notebook text without attaching the result
+    // to a recorder entry. The same installed on-device model is reused.
+    func runNotebookTask(
+        input: String,
+        instruction: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        stop()
+        refreshConfig()
+        errorMessage = nil
+        streamingText = ""
+
+        let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            let message = LocalAIError.emptyInput.localizedDescription
+            errorMessage = message
+            completion(nil, message)
+            return
+        }
+
+        guard let modelID = resolvedModelID,
+              let modelPath = LLMModelStore.shared.path(for: modelID) else {
+            let message = "Сначала скачайте модель локального ИИ в Настройках."
+            errorMessage = message
+            completion(nil, message)
+            return
+        }
+
+        let modelMeta = LLMModels.info(modelID)
+        let cfg = activeConfig
+        let allowGPU = useGPU && !cfg.isWeakDevice
+        let systemPrompt = "Ты учебный помощник. Работай только с предоставленным текстом, не выдумывай факты. Отвечай на русском языке, ясно и структурированно."
+        let userPrompt = "Задание: \(instruction)\n\nМатериал конспекта:\n\(clean)"
+        let localRunner = runner
+        let flag = stopFlag
+
+        setStop(false)
+        isGenerating = true
+        activeRecID = "notebook"
+
+        currentTask = Task { [weak self] in
+            defer {
+                Task { @MainActor in
+                    self?.isGenerating = false
+                    self?.activeRecID = nil
+                }
+            }
+
+            do {
+                let result = try await Task.detached(priority: .userInitiated) { [weak self] () throws -> String in
+                    try localRunner.load(path: modelPath, gpu: allowGPU)
+                    return try localRunner.generate(
+                        system: systemPrompt,
+                        user: userPrompt,
+                        config: cfg,
+                        shouldStop: {
+                            Task.isCancelled || flag.value
+                        },
+                        onText: { chunk in
+                            Task { @MainActor in
+                                self?.streamingText += chunk
+                            }
+                        }
+                    )
+                }.value
+
+                guard !Task.isCancelled, !(self?.shouldStop() ?? true), !result.isEmpty else { return }
+                self?.streamingText = result
+                completion(result, nil)
+            } catch {
+                if !Task.isCancelled && !(self?.shouldStop() ?? true) {
+                    let message = error.localizedDescription
+                    self?.errorMessage = message
+                    completion(nil, message)
+                }
+            }
+        }
+    }
+
 }
 
 
