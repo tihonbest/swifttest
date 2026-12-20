@@ -493,9 +493,19 @@ struct NotebookEditorView: View {
                                             Group {
                                                 if assistantDisplayMode == "formatted" {
                                                     ScrollView {
-                                                        NotebookMarkdownView(markdown: assistantResult)
-                                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                                            .padding(12)
+                                                        Group {
+                                                            if aiHub.isGenerating {
+                                                                Text(assistantResult)
+                                                                    .font(.system(size: 16))
+                                                                    .foregroundColor(Theme.text)
+                                                                    .textSelection(.enabled)
+                                                                    .fixedSize(horizontal: false, vertical: true)
+                                                            } else {
+                                                                NotebookMarkdownView(markdown: assistantResult)
+                                                            }
+                                                        }
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                        .padding(12)
                                                     }
                                                 } else {
                                                     TextEditor(text: $assistantResult)
