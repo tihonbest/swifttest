@@ -24,7 +24,7 @@ public enum LocalAIError: LocalizedError {
         case .tokenizeFailed:
             return "Ошибка подготовки текста для модели."
         case .promptTooLong(let tokens, let maxAllowed):
-            return "Текст слишком большой (\(tokens) токенов, лимит \(maxAllowed)). Будет обработан сокращённый фрагмент."
+            return "Запрос слишком большой: после безопасного сокращения осталось \(tokens) токенов при лимите \(maxAllowed). Сократи историю или раздели запрос на части."
         case .emptyInput:
             return "Нет текста для обработки."
         }
@@ -67,9 +67,17 @@ public struct AIExecutionConfig: Equatable, Sendable {
     public let maxInputChars: Int
     public let deviceRAMGB: Double
     public let isWeakDevice: Bool
+    public let temperature: Double
+    public let topP: Double
+    public let repetitionPenalty: Double
 
     public static func resolve(preferred: AIPerformanceMode) -> AIExecutionConfig {
         let ramGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        let temperature = min(1.2, max(0.2, UserDefaults.standard.object(forKey: "aiTemperature") as? Double ?? 0.7))
+        let topP = min(0.98, max(0.5, UserDefaults.standard.object(forKey: "aiTopP") as? Double ?? 0.8))
+        let repetitionPenalty = min(1.3, max(1.0, UserDefaults.standard.object(forKey: "aiRepetitionPenalty") as? Double ?? 1.05))
+        let responseLength = min(2, max(0, UserDefaults.standard.object(forKey: "aiResponseLength") as? Int ?? 1))
+        let responseMultiplier = [0.72, 1.0, 1.25][responseLength]
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let isWeak = ramGB < 3.6 || cores <= 4
 
@@ -92,33 +100,42 @@ public struct AIExecutionConfig: Equatable, Sendable {
                 resolvedMode: .lite,
                 contextSize: 1024,
                 batchSize: 128,
-                maxTokens: 220,
+                maxTokens: Int(Double(220) * responseMultiplier),
                 threads: max(1, min(2, cores - 1)),
                 maxInputChars: 2200,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         case .balanced:
             return AIExecutionConfig(
                 resolvedMode: .balanced,
                 contextSize: 2048,
                 batchSize: 256,
-                maxTokens: 420,
+                maxTokens: Int(Double(420) * responseMultiplier),
                 threads: max(2, min(4, cores - 1)),
                 maxInputChars: 4800,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         case .full:
             return AIExecutionConfig(
                 resolvedMode: .full,
                 contextSize: 4096,
                 batchSize: 512,
-                maxTokens: 768,
+                maxTokens: Int(Double(768) * responseMultiplier),
                 threads: max(2, min(6, cores - 1)),
                 maxInputChars: 10000,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         }
     }
@@ -128,6 +145,7 @@ public final class LlamaRunner {
     private var model: OpaquePointer?
     private var loadedPath: String?
     private var loadedGPU = false
+    private let engineLock = NSRecursiveLock()
     private static var backendReady = false
 
     public init() {}
@@ -137,6 +155,8 @@ public final class LlamaRunner {
     }
 
     public func unload() {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         if let m = model {
             llama_model_free(m)
         }
@@ -145,6 +165,8 @@ public final class LlamaRunner {
     }
 
     public func load(path: String, gpu: Bool = false) throws {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         if model != nil && loadedPath == path && loadedGPU == gpu { return }
         unload()
         if !LlamaRunner.backendReady {
@@ -164,6 +186,29 @@ public final class LlamaRunner {
         loadedGPU = gpu
     }
 
+    /// Loads the requested model and generates a response as one atomic engine operation.
+    /// The recursive lock prevents another task from replacing or unloading the model mid-generation.
+    public func generate(
+        path: String,
+        gpu: Bool,
+        system: String,
+        user: String,
+        config: AIExecutionConfig,
+        shouldStop: @escaping () -> Bool,
+        onText: @escaping (String) -> Void
+    ) throws -> String {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        try load(path: path, gpu: gpu)
+        return try generate(
+            system: system,
+            user: user,
+            config: config,
+            shouldStop: shouldStop,
+            onText: onText
+        )
+    }
+
     public func generate(
         system: String,
         user: String,
@@ -171,28 +216,48 @@ public final class LlamaRunner {
         shouldStop: @escaping () -> Bool,
         onText: @escaping (String) -> Void
     ) throws -> String {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         guard let model = model else { throw LocalAIError.loadFailed }
         guard let vocab = llama_model_get_vocab(model) else { throw LocalAIError.loadFailed }
 
-        let safeUser = String(user.prefix(config.maxInputChars))
-        let prompt = "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(safeUser)<|im_end|>\n<|im_start|>assistant\n"
-
-        let byteCount = prompt.utf8.count
-        var tokens = [llama_token](repeating: 0, count: byteCount + 16)
-        var n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
-        if n < 0 {
-            tokens = [llama_token](repeating: 0, count: Int(-n) + 16)
-            n = llama_tokenize(vocab, prompt, Int32(byteCount), &tokens, Int32(tokens.count), false, true)
-        }
-        guard n > 0 else { throw LocalAIError.tokenizeFailed }
-        tokens = Array(tokens.prefix(Int(n)))
-
+        // Preserve the newest user text. The previous prefix + token splice could
+        // discard the actual question on the Lite profile while retaining stale context.
         let maxPromptTokens = max(256, Int(config.contextSize) - config.maxTokens - 32)
-        if tokens.count > maxPromptTokens {
-            // Обрезаем вход по токенам, сохраняя хвост (</user> + assistant)
-            let suffix = Array(tokens.suffix(24))
-            let headCount = max(64, maxPromptTokens - suffix.count)
-            tokens = Array(tokens.prefix(headCount)) + suffix
+        var systemLimit = min(system.count, 1_600)
+        var userLimit = min(user.count, config.maxInputChars)
+
+        func tokenizePrompt(systemText: String, userText: String) throws -> [llama_token] {
+            let prompt = "<|im_start|>system\n\(systemText)<|im_end|>\n<|im_start|>user\n\(userText)<|im_end|>\n<|im_start|>assistant\n"
+            let byteCount = prompt.utf8.count
+            var buffer = [llama_token](repeating: 0, count: byteCount + 16)
+            var count = llama_tokenize(vocab, prompt, Int32(byteCount), &buffer, Int32(buffer.count), false, true)
+            if count < 0 {
+                buffer = [llama_token](repeating: 0, count: Int(-count) + 16)
+                count = llama_tokenize(vocab, prompt, Int32(byteCount), &buffer, Int32(buffer.count), false, true)
+            }
+            guard count > 0 else { throw LocalAIError.tokenizeFailed }
+            return Array(buffer.prefix(Int(count)))
+        }
+
+        var safeSystem = String(system.prefix(systemLimit))
+        var safeUser = String(user.suffix(userLimit))
+        var tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+
+        // Trim older instructions first, then older conversation history. Keep the
+        // end of the user prompt, where the newest question normally appears.
+        while tokens.count > maxPromptTokens && systemLimit > 320 {
+            systemLimit = max(320, systemLimit - 160)
+            safeSystem = String(system.prefix(systemLimit))
+            tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+        }
+        while tokens.count > maxPromptTokens && userLimit > 320 {
+            userLimit = max(320, userLimit - 160)
+            safeUser = String(user.suffix(userLimit))
+            tokens = try tokenizePrompt(systemText: safeSystem, userText: safeUser)
+        }
+        guard tokens.count <= maxPromptTokens else {
+            throw LocalAIError.promptTooLong(tokens: tokens.count, maxAllowed: maxPromptTokens)
         }
 
         var cp = llama_context_default_params()
@@ -208,9 +273,11 @@ public final class LlamaRunner {
 
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40))
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9, 1))
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.3))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(Float(config.topP), 1))
+        // Apply repetition penalty after top-k/top-p to keep sampling efficient.
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(64, Float(config.repetitionPenalty), 0.0, 0.0))
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(Float(config.temperature)))
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
 
         let step = max(1, Int(config.batchSize))
@@ -248,11 +315,42 @@ public final class LlamaRunner {
             }
             generated += 1
 
+            // A small local model can occasionally enter a paragraph-level repetition loop.
+            // Stop only when a substantial trailing block is duplicated verbatim.
+            if generated % 16 == 0, let duplicateStart = repeatedSuffixStart(in: out) {
+                out = (out as NSString).substring(to: duplicateStart)
+                break
+            }
+
             let rc = withUnsafeMutablePointer(to: &tok) { p -> Int32 in
                 llama_decode(ctx, llama_batch_get_one(p, 1))
             }
             if rc != 0 { break }
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns the UTF-16 offset where the second copy of a repeated trailing block begins.
+    /// The minimum block length avoids stopping on ordinary repeated words or short phrases.
+    private func repeatedSuffixStart(in text: String) -> Int? {
+        let value = text as NSString
+        guard value.length >= 240 else { return nil }
+
+        let largestCandidate = min(700, value.length / 2)
+        guard largestCandidate >= 120 else { return nil }
+
+        for length in stride(from: largestCandidate, through: 120, by: -1) {
+            let firstRange = NSRange(location: value.length - (length * 2), length: length)
+            let secondRange = NSRange(location: value.length - length, length: length)
+            let first = value.substring(with: firstRange)
+            let second = value.substring(with: secondRange)
+
+            guard first == second else { continue }
+            guard first.contains("\\n") || first.contains(".") || first.contains("!") || first.contains("?") else {
+                continue
+            }
+            return secondRange.location
+        }
+        return nil
     }
 }

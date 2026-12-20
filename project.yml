@@ -1,8 +1,9 @@
 name: Demo
 options:
   bundleIdPrefix: com.example
+  # llama.cpp b5046 XCFramework requires iOS 16.4 or newer.
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.4"
 
 packages:
   whisper:
@@ -20,26 +21,32 @@ targets:
       - LocalAI
     dependencies:
       - package: whisper
-        product: whisper
+        product: WhisperBridge
       - package: llama
         product: LlamaFramework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.demo
         SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "1.2.8"
+        CFBundleVersion: "30"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSMicrophoneUsageDescription: Запись речи для расшифровки
+        NSCameraUsageDescription: Камера используется для фотографирования заданий в чате с локальным ИИ
         NSFaceIDUsageDescription: Защита записей от посторонних
         UIAppFonts:
           - PT_Serif-Web-Regular.ttf

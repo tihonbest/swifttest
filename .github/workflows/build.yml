@@ -15,13 +15,18 @@ jobs:
       - name: Get whisper.cpp (v1.6.0, CPU only, without Metal)
         run: |
           git clone --depth 1 --branch v1.6.0 https://github.com/ggerganov/whisper.cpp.git whisper.cpp
+          mkdir -p whisper.cpp/WhisperBridge
+          cp -R "$GITHUB_WORKSPACE/WhisperBridge/." whisper.cpp/WhisperBridge/
           cat > whisper.cpp/Package.swift << 'PKG'
           // swift-tools-version:5.5
           import PackageDescription
           let package = Package(
               name: "whisper",
               platforms: [.iOS(.v14), .macOS(.v12)],
-              products: [.library(name: "whisper", targets: ["whisper"])],
+              products: [
+                  .library(name: "whisper", targets: ["whisper"]),
+                  .library(name: "WhisperBridge", targets: ["WhisperBridge"])
+              ],
               targets: [
                   .target(
                       name: "whisper",
@@ -38,6 +43,12 @@ jobs:
                           .define("GGML_USE_ACCELERATE")
                       ],
                       linkerSettings: [.linkedFramework("Accelerate")]
+                  ),
+                  .target(
+                      name: "WhisperBridge",
+                      dependencies: ["whisper"],
+                      path: "WhisperBridge",
+                      publicHeadersPath: "include"
                   )
               ],
               cxxLanguageStandard: .cxx11
@@ -66,13 +77,6 @@ jobs:
               ]
           )
           PKG
-
-      - name: Download model (base, quantized)
-        run: |
-          mkdir -p Resources
-          curl -L --fail -o Resources/ggml-base-q5_1.bin \
-            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
-          ls -l Resources
 
       - name: Download fonts (PT Serif)
         continue-on-error: true

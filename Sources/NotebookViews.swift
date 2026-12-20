@@ -1,0 +1,881 @@
+import SwiftUI
+import PencilKit
+
+// MARK: - Локальные рукописные конспекты
+
+struct NotebookPage: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var title: String
+    var createdAt: Date = Date()
+    var paperStyle: String = "ruled"
+    var recognizedText: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, paperStyle, recognizedText
+    }
+
+    init(id: UUID = UUID(), title: String, createdAt: Date = Date(),
+         paperStyle: String = "ruled", recognizedText: String = "") {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.paperStyle = paperStyle
+        self.recognizedText = recognizedText
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Страница"
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        paperStyle = try values.decodeIfPresent(String.self, forKey: .paperStyle) ?? "ruled"
+        recognizedText = try values.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+    }
+}
+
+struct Notebook: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var title: String
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+    var paperStyle: String = "ruled"
+    var pages: [NotebookPage] = [NotebookPage(title: "Страница 1")]
+}
+
+@MainActor
+final class NotebookStore: ObservableObject {
+    static let shared = NotebookStore()
+
+    @Published private(set) var notebooks: [Notebook] = []
+    @Published var lastError: String?
+
+    private let fm = FileManager.default
+    private var root: URL {
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let url = base.appendingPathComponent("LectureNotebooks", isDirectory: true)
+        try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private init() { reload() }
+
+    func reload() {
+        do {
+            let urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            notebooks = urls
+                .filter { $0.lastPathComponent.hasSuffix(".json") }
+                .compactMap { try? Data(contentsOf: $0) }
+                .compactMap { try? JSONDecoder().decode(Notebook.self, from: $0) }
+                .sorted { $0.updatedAt > $1.updatedAt }
+        } catch {
+            lastError = "Не удалось открыть библиотеку конспектов."
+        }
+    }
+
+    func create(title: String = "Новый конспект") -> UUID? {
+        let defaultPaper = UserDefaults.standard.string(forKey: "notebookDefaultPaperStyle") ?? "ruled"
+        let firstPage = NotebookPage(title: "Страница 1", paperStyle: defaultPaper)
+        let notebook = Notebook(title: title, paperStyle: defaultPaper, pages: [firstPage])
+        do {
+            try fm.createDirectory(at: folder(notebook.id), withIntermediateDirectories: true)
+            try persist(notebook)
+            notebooks.insert(notebook, at: 0)
+            return notebook.id
+        } catch {
+            lastError = "Не удалось создать конспект."
+            return nil
+        }
+    }
+
+    func rename(_ id: UUID, title: String) {
+        update(id) { $0.title = title }
+    }
+
+    func addPage(to id: UUID) -> UUID? {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return nil }
+        let page = NotebookPage(title: "Страница \(notebooks[index].pages.count + 1)", paperStyle: notebooks[index].paperStyle)
+        notebooks[index].pages.append(page)
+        notebooks[index].updatedAt = Date()
+        do {
+            try persist(notebooks[index])
+            return page.id
+        } catch {
+            notebooks[index].pages.removeLast()
+            lastError = "Не удалось добавить страницу."
+            return nil
+        }
+    }
+
+    func updatePaper(_ style: String, in id: UUID, pageID: UUID? = nil) {
+        update(id) { notebook in
+            if let pageID = pageID {
+                guard let pageIndex = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                // A page-specific template must not silently change the default
+                // template used when the user creates the next page.
+                notebook.pages[pageIndex].paperStyle = style
+            } else {
+                notebook.paperStyle = style
+            }
+        }
+    }
+
+    func saveRecognizedText(_ text: String, in notebookID: UUID, pageID: UUID) {
+        update(notebookID) { notebook in
+            guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            notebook.pages[index].recognizedText = text
+        }
+    }
+
+    func delete(_ id: UUID) {
+        do {
+            let drawingFolder = folder(id)
+            let metadataFile = metadataURL(id)
+            if fm.fileExists(atPath: drawingFolder.path) {
+                try fm.removeItem(at: drawingFolder)
+            }
+            if fm.fileExists(atPath: metadataFile.path) {
+                try fm.removeItem(at: metadataFile)
+            }
+            notebooks.removeAll { $0.id == id }
+        } catch {
+            lastError = "Не удалось удалить конспект. Проверьте свободное место и попробуйте ещё раз."
+            reload()
+        }
+    }
+
+    func drawing(notebookID: UUID, pageID: UUID) -> PKDrawing {
+        let url = drawingURL(notebookID, pageID)
+        guard let data = try? Data(contentsOf: url),
+              let drawing = try? PKDrawing(data: data) else { return PKDrawing() }
+        return drawing
+    }
+
+    func save(_ drawing: PKDrawing, notebookID: UUID, pageID: UUID) {
+        do {
+            // Selecting another page also updates the SwiftUI binding. Avoid treating
+            // that initial load as a real edit or clearing its saved OCR text.
+            guard self.drawing(notebookID: notebookID, pageID: pageID) != drawing else { return }
+
+            let data = drawing.dataRepresentation()
+            try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
+            // A genuine drawing edit invalidates the previous OCR result.
+            update(notebookID) { notebook in
+                guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                notebook.pages[index].recognizedText = ""
+            }
+        } catch {
+            lastError = "Не удалось сохранить рукописную страницу."
+        }
+    }
+
+    private func update(_ id: UUID, change: (inout Notebook) -> Void) {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        var copy = notebooks[index]
+        change(&copy)
+        copy.updatedAt = Date()
+        do {
+            try persist(copy)
+            notebooks[index] = copy
+            notebooks.sort { $0.updatedAt > $1.updatedAt }
+        } catch {
+            lastError = "Не удалось сохранить изменения."
+        }
+    }
+
+    private func persist(_ notebook: Notebook) throws {
+        try JSONEncoder().encode(notebook).write(to: metadataURL(notebook.id), options: .atomic)
+    }
+
+    private func folder(_ id: UUID) -> URL {
+        root.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private func metadataURL(_ id: UUID) -> URL {
+        root.appendingPathComponent(id.uuidString + ".json")
+    }
+
+    private func drawingURL(_ notebookID: UUID, _ pageID: UUID) -> URL {
+        folder(notebookID).appendingPathComponent(pageID.uuidString + ".drawing")
+    }
+}
+
+// Subtle tactile feedback for tappable notebook surfaces.
+private struct NotebookPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Библиотека конспектов (только iPad)
+
+struct NotebookLibraryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = NotebookStore.shared
+    @State private var openedNotebook: UUID?
+    @State private var showCreate = false
+    @State private var newTitle = ""
+    @State private var notebookToDelete: Notebook?
+
+    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    if store.notebooks.isEmpty {
+                        VStack(spacing: 14) {
+                            Image(systemName: "book.closed")
+                                .font(.system(size: 42))
+                                .foregroundColor(Theme.accent)
+                            Text("Твои конспекты")
+                                .font(Theme.serif(24, .bold))
+                                .foregroundColor(Theme.text)
+                            Text("Создай первый блокнот. Рукописные страницы будут сохраняться прямо на устройстве.")
+                                .font(.body)
+                                .multilineTextAlignment(.center)
+                                .foregroundColor(Theme.muted)
+                                .frame(maxWidth: 420)
+                            Button { showCreate = true } label: {
+                                Label("Создать конспект", systemImage: "plus")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.accent)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 420)
+                        .padding()
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 16) {
+                            ForEach(store.notebooks) { notebook in
+                                Button { openedNotebook = notebook.id } label: {
+                                    NotebookCard(notebook: notebook)
+                                }
+                                .buttonStyle(NotebookPressStyle())
+                                .contextMenu {
+                                    Button {
+                                        newTitle = notebook.title
+                                        openedNotebook = notebook.id
+                                    } label: {
+                                        Label("Переименовать", systemImage: "pencil")
+                                    }
+                                    Button(role: .destructive) {
+                                        notebookToDelete = notebook
+                                    } label: {
+                                        Label("Удалить", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(20)
+                    }
+                }
+            }
+            .navigationTitle("Конспекты")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Готово") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { newTitle = ""; showCreate = true } label: {
+                        Label("Новый конспект", systemImage: "plus")
+                    }
+                }
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .sheet(isPresented: $showCreate) {
+            NavigationView {
+                Form {
+                    Section("Название") {
+                        TextField("Например, Физика", text: $newTitle)
+                    }
+                }
+                .navigationTitle("Новый конспект")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Отмена") { showCreate = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Создать") {
+                            let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if let id = store.create(title: title.isEmpty ? "Новый конспект" : title) {
+                                showCreate = false
+                                openedNotebook = id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .fullScreenCover(item: Binding(
+            get: { openedNotebook.map(NotebookRoute.init(id:)) },
+            set: { openedNotebook = $0?.id }
+        )) { route in
+            NotebookEditorView(notebookID: route.id)
+        }
+        .confirmationDialog("Удалить конспект?", isPresented: Binding(
+            get: { notebookToDelete != nil },
+            set: { if !$0 { notebookToDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                if let notebook = notebookToDelete {
+                    store.delete(notebook.id)
+                }
+                notebookToDelete = nil
+            }
+            Button("Отмена", role: .cancel) { notebookToDelete = nil }
+        } message: {
+            Text("Конспект и все его страницы будут удалены с устройства.")
+        }
+        .alert("Конспекты", isPresented: Binding(
+            get: { store.lastError != nil },
+            set: { if !$0 { store.lastError = nil } }
+        )) {
+            Button("ОК") { store.lastError = nil }
+        } message: {
+            Text(store.lastError ?? "")
+        }
+    }
+}
+
+private struct NotebookRoute: Identifiable {
+    let id: UUID
+}
+
+private struct NotebookCard: View {
+    let notebook: Notebook
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground))
+                Image(systemName: "doc.text")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundColor(Theme.accent)
+            }
+            .frame(height: 116)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notebook.title)
+                    .font(.headline)
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+                Text("\(notebook.pages.count) стр. · Изменён \(notebook.updatedAt.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line, lineWidth: 0.8))
+    }
+}
+
+// MARK: - Редактор Apple Pencil
+
+struct NotebookEditorView: View {
+    let notebookID: UUID
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = NotebookStore.shared
+    @ObservedObject private var aiHub = LocalAIHub.shared
+    @State private var selectedPageID: UUID?
+    @State private var drawing = PKDrawing()
+    @State private var title = ""
+    @State private var showAssistantInfo = false
+    @AppStorage("notebookAssistantTask") private var assistantTask = "summary"
+    @AppStorage("notebookRecognitionMode") private var recognitionMode = "auto"
+    @AppStorage("notebookAIDetail") private var aiDetail = "balanced"
+    @AppStorage("notebookAIIncludeDefinitions") private var includeDefinitions = true
+    @AppStorage("notebookAIIncludeExamples") private var includeExamples = true
+    @State private var assistantDisplayMode = "formatted"
+    @State private var assistantResult = ""
+    @State private var assistantError: String?
+    @State private var paperStyle = "ruled"
+    @State private var recognizedText = ""
+    @State private var showRecognizedText = false
+    @State private var isRecognizing = false
+    @State private var isExporting = false
+    @State private var exportedPDF: ExportedNotebookPDF?
+    @State private var exportError: String?
+
+    private var notebook: Notebook? { store.notebooks.first { $0.id == notebookID } }
+    private var page: NotebookPage? { notebook?.pages.first { $0.id == selectedPageID } }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                if let notebook = notebook {
+                    HStack(spacing: 12) {
+                        TextField("Название конспекта", text: $title)
+                            .font(Theme.serif(21, .bold))
+                            .onSubmit { store.rename(notebookID, title: title) }
+                        Spacer()
+                        Menu {
+                            Button { setPaper("blank") } label: { Label("Чистый лист", systemImage: "doc") }
+                            Button { setPaper("ruled") } label: { Label("В линейку", systemImage: "text.alignleft") }
+                            Button { setPaper("grid") } label: { Label("В клетку", systemImage: "grid") }
+                            Button { setPaper("dots") } label: { Label("В точку", systemImage: "circle.grid.3x3") }
+                            Button { setPaper("millimeter") } label: { Label("Миллиметровка", systemImage: "square.grid.4x3.fill") }
+                        } label: {
+                            Image(systemName: "doc.text")
+                                .font(.title3)
+                        }
+                        Menu {
+                            Button("Автоопределение") { recognitionMode = "auto" }
+                            Button("Русский") { recognitionMode = "ru" }
+                            Button("English") { recognitionMode = "en" }
+                            Button("Русский + English") { recognitionMode = "mixed" }
+                        } label: {
+                            Image(systemName: "character.book.closed").font(.title3)
+                        }
+                        .accessibilityLabel("Язык распознавания")
+                        Button {
+                            recognizeCurrentPage()
+                        } label: {
+                            if isRecognizing {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "text.viewfinder").font(.title3)
+                            }
+                        }
+                        .disabled(isRecognizing || page == nil)
+                        .accessibilityLabel("Распознать рукопись")
+                        Button {
+                            exportNotebookPDF()
+                        } label: {
+                            if isExporting {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "square.and.arrow.up").font(.title3)
+                            }
+                        }
+                        .disabled(isExporting)
+                        .accessibilityLabel("Экспортировать PDF")
+                        Button { showAssistantInfo = true } label: {
+                            Image(systemName: "sparkles").font(.title3)
+                        }
+                        .accessibilityLabel("ИИ-помощник")
+                        .sheet(isPresented: $showAssistantInfo) {
+                                    NavigationView {
+                                        VStack(alignment: .leading, spacing: 14) {
+                                            Picker("Задача", selection: $assistantTask) {
+                                                Text("Краткий конспект").tag("summary")
+                                                Text("Объяснить проще").tag("explain")
+                                                Text("Ключевые понятия").tag("concepts")
+                                                Text("Карточки для повторения").tag("cards")
+                                                Text("Вопросы для проверки").tag("questions")
+                                            }
+                                            .pickerStyle(.menu)
+                        
+                                            if recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                Text("Сначала распознай рукопись на текущей странице — затем ИИ сможет работать с её текстом.")
+                                                    .font(.subheadline)
+                                                    .foregroundColor(Theme.muted)
+                                            } else {
+                                                Text("ИИ обработает распознанный текст текущей страницы. Модель работает локально на устройстве.")
+                                                    .font(.caption)
+                                                    .foregroundColor(Theme.muted)
+                                            }
+                        
+                                            if aiHub.isGenerating {
+                                                ProgressView("ИИ готовит результат…")
+                                                    .tint(Theme.accent)
+                                            }
+                        
+                                            Picker("Отображение", selection: $assistantDisplayMode) {
+                                                Text("Просмотр").tag("formatted")
+                                                Text("Markdown").tag("source")
+                                            }
+                                            .pickerStyle(.segmented)
+
+                                            Group {
+                                                if assistantDisplayMode == "formatted" {
+                                                    ScrollView {
+                                                        NotebookMarkdownView(markdown: assistantResult)
+                                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                                            .padding(12)
+                                                    }
+                                                } else {
+                                                    TextEditor(text: $assistantResult)
+                                                        .font(.system(.body, design: .monospaced))
+                                                        .padding(8)
+                                                }
+                                            }
+                                            .frame(minHeight: 220, maxHeight: 360)
+                                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                        
+                                            if let assistantError = assistantError {
+                                                Text(assistantError)
+                                                    .font(.footnote)
+                                                    .foregroundColor(.red)
+                                            }
+                        
+                                            HStack(spacing: 12) {
+                                                Button {
+                                                    runNotebookAssistant()
+                                                } label: {
+                                                    Label("Создать", systemImage: "sparkles")
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .tint(Theme.accent)
+                                                .disabled(aiHub.isGenerating || recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        
+                                                Button {
+                                                    UIPasteboard.general.string = assistantResult
+                                                } label: {
+                                                    Label("Копировать", systemImage: "doc.on.doc")
+                                                }
+                                                .disabled(assistantResult.isEmpty)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding()
+                                        .navigationTitle("ИИ-помощник")
+                                        .navigationBarTitleDisplayMode(.inline)
+                                        .toolbar {
+                                            ToolbarItem(placement: .navigationBarTrailing) {
+                                                Button("Готово") {
+                                                    if aiHub.isGenerating { aiHub.stop() }
+                                                    showAssistantInfo = false
+                                                }
+                                            }
+                                        }
+                                        .onChange(of: aiHub.streamingText) { value in
+                                            assistantResult = value
+                                        }
+                                    }
+                                }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+
+                    HStack {
+                        Menu {
+                            ForEach(notebook.pages) { p in
+                                Button(p.title) { selectPage(p.id) }
+                            }
+                        } label: {
+                            Label(page?.title ?? "Страница", systemImage: "doc.plaintext")
+                        }
+                        Spacer()
+                        Text("\(notebook.pages.firstIndex(where: { $0.id == selectedPageID }).map { $0 + 1 } ?? 1) из \(notebook.pages.count)")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                        Button {
+                            if let id = store.addPage(to: notebookID) { selectPage(id) }
+                        } label: {
+                            Label("Новая страница", systemImage: "plus")
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface)
+
+                    PencilCanvas(drawing: $drawing)
+                        .background(PaperBackground(style: paperStyle))
+                        .padding(12)
+                        .onChange(of: drawing) { value in
+                            guard let pageID = selectedPageID else { return }
+                            store.save(value, notebookID: notebookID, pageID: pageID)
+                        }
+                } else {
+                    Text("Конспект не найден.")
+                        .foregroundColor(Theme.muted)
+                }
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Готово") {
+                        store.rename(notebookID, title: title)
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { drawing = PKDrawing() } label: {
+                        Image(systemName: "eraser")
+                    }
+                    .accessibilityLabel("Очистить страницу")
+                }
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .onAppear {
+            if let notebook = notebook {
+                title = notebook.title
+                paperStyle = notebook.paperStyle
+                selectPage(notebook.pages.first?.id)
+            }
+        }
+        .sheet(isPresented: $showRecognizedText) {
+            NavigationView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Распознанный текст")
+                        .font(.headline)
+                    TextEditor(text: $recognizedText)
+                        .font(.body)
+                        .padding(8)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                    Text("Распознавание выполняется на устройстве. Результат можно исправить перед копированием.")
+                        .font(.caption)
+                        .foregroundColor(Theme.muted)
+                }
+                .padding()
+                .navigationTitle("Текст страницы")
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Готово") {
+                            if let pageID = selectedPageID {
+                                store.saveRecognizedText(recognizedText, in: notebookID, pageID: pageID)
+                            }
+                            showRecognizedText = false
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            UIPasteboard.general.string = recognizedText
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $exportedPDF) { item in
+            NotebookPDFShareSheet(url: item.url)
+        }
+        .alert("Конспекты", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("ОК") { exportError = nil }
+        } message: {
+            Text(exportError ?? "")
+        }
+    }
+
+    private func selectPage(_ id: UUID?) {
+        selectedPageID = id
+        if let id = id {
+            drawing = store.drawing(notebookID: notebookID, pageID: id)
+            if let selected = notebook?.pages.first(where: { $0.id == id }) {
+                paperStyle = selected.paperStyle
+                recognizedText = selected.recognizedText
+            }
+        } else {
+            drawing = PKDrawing()
+            recognizedText = ""
+        }
+    }
+
+    private func setPaper(_ style: String) {
+        paperStyle = style
+        store.updatePaper(style, in: notebookID, pageID: selectedPageID)
+    }
+
+    private var recognitionLanguages: [String] {
+        switch recognitionMode {
+        case "ru": return ["ru-RU"]
+        case "en": return ["en-US"]
+        case "mixed": return ["ru-RU", "en-US"]
+        default:
+            let preferred = Locale.preferredLanguages.first ?? "ru-RU"
+            let first = preferred.lowercased().hasPrefix("en") ? "en-US" : "ru-RU"
+            return [first, first == "ru-RU" ? "en-US" : "ru-RU"]
+        }
+    }
+
+    private func recognizeCurrentPage() {
+        guard let pageID = selectedPageID else { return }
+        isRecognizing = true
+        Task {
+            do {
+                let text = try await NotebookHandwritingRecognizer.recognize(
+                    drawing,
+                    languages: recognitionLanguages
+                )
+                await MainActor.run {
+                    store.saveRecognizedText(text, in: notebookID, pageID: pageID)
+                    isRecognizing = false
+                    // The user may have navigated while Vision was processing.
+                    // Never display the previous page's result over a different page.
+                    guard selectedPageID == pageID else { return }
+                    recognizedText = text
+                    showRecognizedText = true
+                }
+            } catch {
+                await MainActor.run {
+                    isRecognizing = false
+                    exportError = "Не удалось распознать рукопись: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func runNotebookAssistant() {
+        assistantError = nil
+        assistantResult = ""
+
+        var instruction: String
+        switch assistantTask {
+        case "explain":
+            instruction = "Объясни материал простыми словами, сохранив важные термины и смысл."
+        case "concepts":
+            instruction = "Выдели ключевые понятия и дай каждому короткое точное определение."
+        case "cards":
+            instruction = "Создай карточки для повторения в формате «Вопрос — Ответ», от простых к сложным."
+        case "questions":
+            instruction = "Составь 8 вопросов для самопроверки по материалу, а в конце приведи ответы отдельным блоком."
+        default:
+            instruction = "Составь структурированный краткий конспект с заголовками и ключевыми тезисами."
+        }
+
+        if assistantTask == "summary" {
+            let detail: String
+            switch aiDetail {
+            case "concise":
+                detail = "Сделай конспект кратким: только основные идеи и необходимые факты."
+            case "detailed":
+                detail = "Сделай подробный конспект: раскрой важные связи, этапы и пояснения, не превращая его в дословную расшифровку."
+            default:
+                detail = "Соблюдай сбалансированную подробность: достаточно объяснений для понимания без второстепенных деталей."
+            }
+            instruction += "\n\nПОДРОБНОСТЬ: \(detail)"
+            if includeDefinitions {
+                instruction += "\nДобавляй точные определения ключевых терминов, если они присутствуют или объясняются в исходном материале."
+            }
+            if includeExamples {
+                instruction += "\nВключай полезные примеры из исходного материала; не выдумывай новые примеры от имени преподавателя."
+            }
+        }
+
+        aiHub.runNotebookTask(input: recognizedText, instruction: instruction) { result, error in
+            if let result = result { assistantResult = result }
+            if let error = error { assistantError = error }
+        }
+    }
+
+    private func exportNotebookPDF() {
+        guard let notebook = notebook else { return }
+        isExporting = true
+        Task {
+            do {
+                let url = try await NotebookPDFExporter.export(
+                    notebook: notebook,
+                    store: store,
+                    languages: recognitionLanguages
+                )
+                await MainActor.run {
+                    isExporting = false
+                    exportedPDF = ExportedNotebookPDF(url: url)
+                }
+            } catch {
+                await MainActor.run {
+                    isExporting = false
+                    exportError = "Не удалось создать PDF: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+private struct PencilCanvas: UIViewRepresentable {
+    @Binding var drawing: PKDrawing
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PKCanvasView {
+        let view = PKCanvasView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.drawingPolicy = .pencilOnly
+        view.tool = PKInkingTool(.pencil, color: .label, width: 4)
+        view.delegate = context.coordinator
+        view.alwaysBounceVertical = true
+        view.minimumZoomScale = 1
+        view.maximumZoomScale = 1
+        view.drawing = drawing
+
+        let picker = PKToolPicker()
+        picker.addObserver(view)
+        picker.setVisible(true, forFirstResponder: view)
+        context.coordinator.toolPicker = picker
+        view.becomeFirstResponder()
+        return view
+    }
+
+    func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        if uiView.drawing != drawing { uiView.drawing = drawing }
+    }
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var parent: PencilCanvas
+        var toolPicker: PKToolPicker?
+        init(_ parent: PencilCanvas) { self.parent = parent }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            parent.drawing = canvasView.drawing
+        }
+    }
+}
+
+private struct PaperBackground: View {
+    let style: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            Canvas { context, size in
+                let color = Color(uiColor: .separator).opacity(0.28)
+                switch style {
+                case "ruled":
+                    stride(from: 28.0, through: size.height, by: 28.0).forEach { y in
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(path, with: .color(color), lineWidth: 0.6)
+                    }
+                case "grid":
+                    stride(from: 24.0, through: size.width, by: 24.0).forEach { x in
+                        var path = Path()
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(path, with: .color(color), lineWidth: 0.45)
+                    }
+                    stride(from: 24.0, through: size.height, by: 24.0).forEach { y in
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(path, with: .color(color), lineWidth: 0.45)
+                    }
+                case "dots":
+                    for x in stride(from: 12.0, through: size.width, by: 24.0) {
+                        for y in stride(from: 12.0, through: size.height, by: 24.0) {
+                            let rect = CGRect(x: x, y: y, width: 2, height: 2)
+                            context.fill(Path(ellipseIn: rect), with: .color(color))
+                        }
+                    }
+                case "millimeter":
+                    stride(from: 10.0, through: size.width, by: 10.0).forEach { x in
+                        var path = Path()
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        let alpha = x.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
+                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
+                    }
+                    stride(from: 10.0, through: size.height, by: 10.0).forEach { y in
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        let alpha = y.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
+                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        .background(Color(uiColor: .systemBackground))
+    }
+}
