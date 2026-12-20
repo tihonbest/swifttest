@@ -3042,6 +3042,8 @@ struct DetailView: View {
     @State private var customQuestion = ""
     @State private var copiedAI = false
     @State private var isPlayerExpanded = false
+    @State private var swipingArtifactID: String? = nil
+    @State private var artifactSwipeOffset: CGFloat = 0
     @AppStorage("showAISummary") private var showAISummary = true
 
     @State private var shareItem: ShareItem? = nil
@@ -3461,17 +3463,51 @@ struct DetailView: View {
                             .fill(Theme.surface)
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 0.8))
                     )
+                    .background(alignment: .trailing) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.red.opacity(0.88))
+                            Image(systemName: "trash.fill")
+                                .font(.system(size: 21, weight: .semibold))
+                                .foregroundColor(.white)
+                                .scaleEffect(swipingArtifactID == art.id ? min(1.25, 0.75 + abs(artifactSwipeOffset) / 180) : 0.75)
+                                .opacity(swipingArtifactID == art.id ? min(1, abs(artifactSwipeOffset) / 42) : 0)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.trailing, 24)
+                        }
+                    }
                     .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .offset(x: swipingArtifactID == art.id ? artifactSwipeOffset : 0)
                     .gesture(
-                        DragGesture(minimumDistance: 24)
+                        DragGesture(minimumDistance: 18)
+                            .onChanged { value in
+                                guard abs(value.translation.height) < abs(value.translation.width) * 0.8 else { return }
+                                if value.translation.width < 0 {
+                                    swipingArtifactID = art.id
+                                    artifactSwipeOffset = max(-150, value.translation.width)
+                                }
+                            }
                             .onEnded { value in
-                                let horizontal = value.translation.width
-                                let vertical = value.translation.height
-                                if horizontal < -75 && abs(vertical) < 45 {
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                let shouldDelete = swipingArtifactID == art.id &&
+                                    value.translation.width < -92 &&
+                                    abs(value.translation.height) < 55
+                                if shouldDelete {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                        artifactSwipeOffset = -UIScreen.main.bounds.width
+                                    }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
                                         r.updateMeta(id) { meta in
                                             meta.aiArtifacts.removeAll { $0.id == art.id }
                                         }
+                                        swipingArtifactID = nil
+                                        artifactSwipeOffset = 0
+                                    }
+                                } else {
+                                    withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.78)) {
+                                        artifactSwipeOffset = 0
+                                    }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                                        if swipingArtifactID == art.id { swipingArtifactID = nil }
                                     }
                                 }
                             }
@@ -3688,7 +3724,7 @@ struct DetailView: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 14, y: 5)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .opacity), removal: .move(edge: .bottom).combined(with: .opacity)))
             } else {
                 HStack(spacing: 12) {
                     Button { r.playPause(id) } label: {
@@ -3743,7 +3779,7 @@ struct DetailView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isPlayerExpanded)
+        .animation(.interactiveSpring(response: 0.42, dampingFraction: 0.84), value: isPlayerExpanded)
     }
 }
 
