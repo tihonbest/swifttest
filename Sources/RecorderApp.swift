@@ -2223,6 +2223,7 @@ struct RecorderView: View {
     @ObservedObject private var llmStore = LLMModelStore.shared
      @State private var query = ""
     @AppStorage("compactRows") private var compactRows = false
+    @AppStorage("recordSortOrder") private var recordSortOrder = 0
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var onlyFav = false
@@ -2231,7 +2232,7 @@ struct RecorderView: View {
     @State private var started = false
 
     private var filtered: [Rec] {
-        r.recs.filter { rec in
+        let matches = r.recs.filter { rec in
             if onlyFav && !rec.meta.favorite { return false }
             if onlyWithAI && rec.meta.aiSummary.isEmpty && rec.meta.aiArtifacts.isEmpty { return false }
             if !subjectFilter.isEmpty && rec.meta.subject != subjectFilter { return false }
@@ -2240,6 +2241,12 @@ struct RecorderView: View {
                 || rec.title.localizedCaseInsensitiveContains(query)
                 || rec.meta.subject.localizedCaseInsensitiveContains(query)
                 || rec.meta.aiSummary.localizedCaseInsensitiveContains(query)
+        }
+        switch recordSortOrder {
+        case 1: return matches.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case 2: return matches.sorted { $0.seconds > $1.seconds }
+        case 3: return matches.sorted { $0.seconds < $1.seconds }
+        default: return matches
         }
     }
 
@@ -3326,6 +3333,7 @@ struct SettingsView: View {
     @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("textSize") private var textSize = 18
     @AppStorage("compactRows") private var compactRows = false
+    @AppStorage("recordSortOrder") private var recordSortOrder = 0
     @AppStorage("notifyOn") private var notifyOn = true
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("cleanDays") private var cleanDays = 0
@@ -3630,6 +3638,13 @@ struct SettingsView: View {
             .pickerStyle(.menu)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
             Toggle("Компактный список записей", isOn: $compactRows)
+            Picker("Сортировка записей", selection: $recordSortOrder) {
+                Text("Сначала новые").tag(0)
+                Text("По названию").tag(1)
+                Text("Сначала длинные").tag(2)
+                Text("Сначала короткие").tag(3)
+            }
+            .pickerStyle(.menu)
             Text("Так будет выглядеть расшифровка лекции.")
                 .font(Theme.serif(CGFloat(textSize)))
         }
