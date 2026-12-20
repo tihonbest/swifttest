@@ -2233,6 +2233,8 @@ struct RecorderView: View {
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
+    @State private var showNotebooks = false
+    @Environment(\\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
     @State private var subjectFilter = ""
@@ -2378,7 +2380,17 @@ struct RecorderView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    filterMenu
+                    HStack(spacing: 16) {
+                        if horizontalSizeClass == .regular {
+                            Button {
+                                showNotebooks = true
+                            } label: {
+                                Image(systemName: "notebook")
+                            }
+                            .accessibilityLabel("Конспекты")
+                        }
+                        filterMenu
+                    }
                 }
             }
         }
@@ -2394,6 +2406,9 @@ struct RecorderView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(r: r)
+        }
+        .sheet(isPresented: $showNotebooks) {
+            NotebookLibraryView()
         }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
