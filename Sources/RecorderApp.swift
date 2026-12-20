@@ -463,8 +463,9 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
+        guard task === downloadTask else { return }
         if totalBytesExpectedToWrite > 0 {
-            progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+            progress = min(1, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
         }
     }
 
@@ -480,15 +481,20 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return
         }
         let dest = dir.appendingPathComponent(m.file)
-        try? FileManager.default.removeItem(at: dest)
         do {
-            try FileManager.default.moveItem(at: location, to: dest)
+            // Install the verified download without deleting the working model first.
+            if FileManager.default.fileExists(atPath: dest.path) {
+                _ = try FileManager.default.replaceItemAt(dest, withItemAt: location)
+            } else {
+                try FileManager.default.moveItem(at: location, to: dest)
+            }
         } catch {
-            self.error = "Не удалось сохранить файл модели"
+            self.error = "Не удалось безопасно установить модель: \(error.localizedDescription)"
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError err: Error?) {
+        guard self.task === task else { return }
         if let e = err, (e as NSError).code != NSURLErrorCancelled {
             error = "Ошибка скачивания: \(e.localizedDescription)"
         }
@@ -1934,32 +1940,45 @@ final class LLMModelStore: NSObject, ObservableObject, URLSessionDownloadDelegat
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
+        guard task === downloadTask else { return }
         if totalBytesExpectedToWrite > 0 {
-            progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+            progress = min(1, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard let id = downloadingID else { return }
+        guard task === downloadTask, let id = downloadingID else { return }
         let m = LLMModels.info(id)
         let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         let attrs = try? FileManager.default.attributesOfItem(atPath: location.path)
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-        guard code == 200, size > 50_000_000 else {
-            error = "Не удалось скачать модель (код \(code))"
+        guard code == 200, size > 50_000_000, isValidGGUF(at: location) else {
+            error = "Загруженный файл не похож на корректную GGUF-модель (HTTP \(code)). Повторите загрузку."
             return
         }
         let dest = dir.appendingPathComponent(m.file)
-        try? FileManager.default.removeItem(at: dest)
         do {
-            try FileManager.default.moveItem(at: location, to: dest)
+            // Preserve the currently installed model until the new GGUF passes validation.
+            if FileManager.default.fileExists(atPath: dest.path) {
+                _ = try FileManager.default.replaceItemAt(dest, withItemAt: location)
+            } else {
+                try FileManager.default.moveItem(at: location, to: dest)
+            }
         } catch {
-            self.error = "Не удалось сохранить GGUF-файл"
+            self.error = "Не удалось безопасно установить GGUF-модель: \(error.localizedDescription)"
         }
     }
 
+    private func isValidGGUF(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let magic = try? handle.read(upToCount: 4) else { return false }
+        return magic == Data("GGUF".utf8)
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError err: Error?) {
+        guard self.task === task else { return }
         if let e = err, (e as NSError).code != NSURLErrorCancelled {
             error = "Ошибка загрузки ИИ: \(e.localizedDescription)"
         }
