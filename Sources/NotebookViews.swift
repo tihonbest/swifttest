@@ -704,7 +704,7 @@ struct NotebookEditorView: View {
         assistantError = nil
         assistantResult = ""
 
-        let instruction: String
+        var instruction: String
         switch assistantTask {
         case "explain":
             instruction = "Объясни материал простыми словами, сохранив важные термины и смысл."
