@@ -4170,14 +4170,20 @@ struct SettingsView: View {
             if aiEnabled {
                 Section(
                     header: Text("Контекст чата"),
-                    footer: Text("Больше сообщений помогает сохранять ход длинного разговора, но занимает больше окна контекста модели. На лёгком режиме лучше использовать небольшое значение.")
+                    footer: Text("Ползунок задаёт, сколько последних сообщений передаётся модели. Чем больше история, тем меньше места остаётся для нового запроса и ответа.")
                 ) {
-                    Picker("Учитывать последних сообщений", selection: $aiChatHistoryCount) {
-                        Text("4 сообщения").tag(4)
-                        Text("6 сообщений").tag(6)
-                        Text("10 сообщений").tag(10)
-                        Text("14 сообщений").tag(14)
-                        Text("18 сообщений").tag(18)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Глубина истории")
+                            Spacer()
+                            Text("\(aiChatHistoryCount) сообщ.")
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: Binding(
+                            get: { Double(aiChatHistoryCount) },
+                            set: { aiChatHistoryCount = Int($0.rounded()) }
+                        ), in: 4...18, step: 1)
                     }
                 }
 
@@ -4185,12 +4191,28 @@ struct SettingsView: View {
                     header: Text("Поведение ответов"),
                     footer: Text("Параметры применяются к новым запросам. Длинные ответы и высокая креативность могут увеличить время генерации.")
                 ) {
-                    Picker("Длина ответа", selection: $aiResponseLength) {
-                        Text("Короткий").tag(0)
-                        Text("Обычный").tag(1)
-                        Text("Развёрнутый").tag(2)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Длина ответа")
+                            Spacer()
+                            Text(["Короткий", "Обычный", "Развёрнутый"][min(2, max(0, aiResponseLength))])
+                                .foregroundColor(.secondary)
+                        }
+                        Slider(value: Binding(
+                            get: { Double(aiResponseLength) },
+                            set: { aiResponseLength = Int($0.rounded()) }
+                        ), in: 0...2, step: 1)
+                            .onChange(of: aiResponseLength) { _ in aiHub.refreshConfig() }
+                        HStack {
+                            Text("Короткий")
+                            Spacer()
+                            Text("Обычный")
+                            Spacer()
+                            Text("Развёрнутый")
+                        }
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                     }
-                    .onChange(of: aiResponseLength) { _ in aiHub.refreshConfig() }
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -4226,6 +4248,17 @@ struct SettingsView: View {
                             .onChange(of: aiRepetitionPenalty) { _ in aiHub.refreshConfig() }
                         Text("Помогает уменьшить повторения. Слишком высокое значение может сделать текст неестественным.")
                             .font(.caption).foregroundColor(.secondary)
+                    }
+
+                    Button(role: .destructive) {
+                        aiResponseLength = 1
+                        aiTemperature = 0.7
+                        aiTopP = 0.8
+                        aiRepetitionPenalty = 1.05
+                        aiChatHistoryCount = 10
+                        aiHub.refreshConfig()
+                    } label: {
+                        Label("Сбросить настройки ИИ", systemImage: "arrow.counterclockwise")
                     }
                 }
             }
