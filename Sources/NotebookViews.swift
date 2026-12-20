@@ -106,8 +106,8 @@ final class NotebookStore: ObservableObject {
 
     func updatePaper(_ style: String, in id: UUID, pageID: UUID? = nil) {
         update(id) { notebook in
-            if let pageID = pageID,
-               let pageIndex = notebook.pages.firstIndex(where: { $0.id == pageID }) {
+            if let pageID = pageID {
+                guard let pageIndex = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
                 // A page-specific template must not silently change the default
                 // template used when the user creates the next page.
                 notebook.pages[pageIndex].paperStyle = style
@@ -197,6 +197,16 @@ final class NotebookStore: ObservableObject {
     }
 }
 
+// Subtle tactile feedback for tappable notebook surfaces.
+private struct NotebookPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
 // MARK: - Библиотека конспектов (только iPad)
 
 struct NotebookLibraryView: View {
@@ -240,7 +250,7 @@ struct NotebookLibraryView: View {
                                 Button { openedNotebook = notebook.id } label: {
                                     NotebookCard(notebook: notebook)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(NotebookPressStyle())
                                 .contextMenu {
                                     Button {
                                         newTitle = notebook.title
