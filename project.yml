@@ -35,8 +35,8 @@ targets:
       properties:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
-        CFBundleShortVersionString: "1.2.3"
-        CFBundleVersion: "25"
+        CFBundleShortVersionString: "1.2.4"
+        CFBundleVersion: "26"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -46,6 +46,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSMicrophoneUsageDescription: Запись речи для расшифровки
+        NSCameraUsageDescription: Камера используется для фотографирования заданий в чате с локальным ИИ
         NSFaceIDUsageDescription: Защита записей от посторонних
         UIAppFonts:
           - PT_Serif-Web-Regular.ttf
