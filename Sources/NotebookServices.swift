@@ -4,6 +4,8 @@ import UIKit
 import PencilKit
 import Vision
 
+// Handwriting recognition and PDF generation run locally on the device.
+
 struct ExportedNotebookPDF: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
