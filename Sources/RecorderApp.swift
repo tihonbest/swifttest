@@ -2878,7 +2878,7 @@ struct RecorderView: View {
 // MARK: - Экран записи (на весь экран)
 
 private struct RecordingPulseIndicator: View {
-    @Environment(\\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var breathing = false
 
     var body: some View {
