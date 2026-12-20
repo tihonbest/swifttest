@@ -2824,10 +2824,12 @@ private struct WelcomeWorkspaceView: View {
             "Твоё пространство для идей и знаний уже готово.",
             "Новый заход — новая возможность разобраться в чём-то интересном."
         ]
-        if let recentChat = chatStore.chats.first, !recentChat.messages.isEmpty {
-            return "В последнем чате: «\(recentChat.title)». Можно продолжить эту тему или начать новую."
+        let opening = variants[greetingVariant % variants.count]
+        let recentChat = chatStore.chats.sorted { $0.updatedAt > $1.updatedAt }.first
+        if let recentChat, !recentChat.messages.isEmpty {
+            return "\(opening) В последнем чате: «\(recentChat.title)»."
         }
-        return variants[greetingVariant % variants.count]
+        return opening
     }
 
     private var eveningPhraseVisible: Bool {
