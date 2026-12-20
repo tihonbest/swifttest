@@ -2821,6 +2821,11 @@ struct RecorderView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
+                        NavigationLink(destination: StudyLibraryView(recordings: r.recs)) {
+                            Image(systemName: "books.vertical")
+                        }
+                        .accessibilityLabel("Study Library")
+
                         NavigationLink(destination: StudyLabView(recordings: r.recs)) {
                             Image(systemName: "graduationcap")
                         }
