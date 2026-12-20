@@ -422,6 +422,79 @@ struct NotebookEditorView: View {
                             Image(systemName: "sparkles").font(.title3)
                         }
                         .accessibilityLabel("ИИ-помощник")
+                        .sheet(isPresented: $showAssistantInfo) {
+                                    NavigationView {
+                                        VStack(alignment: .leading, spacing: 14) {
+                                            Picker("Задача", selection: $assistantTask) {
+                                                Text("Краткий конспект").tag("summary")
+                                                Text("Объяснить проще").tag("explain")
+                                                Text("Ключевые понятия").tag("concepts")
+                                                Text("Карточки для повторения").tag("cards")
+                                                Text("Вопросы для проверки").tag("questions")
+                                            }
+                                            .pickerStyle(.menu)
+                        
+                                            if recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                Text("Сначала распознай рукопись на текущей странице — затем ИИ сможет работать с её текстом.")
+                                                    .font(.subheadline)
+                                                    .foregroundColor(Theme.muted)
+                                            } else {
+                                                Text("ИИ обработает распознанный текст текущей страницы. Модель работает локально на устройстве.")
+                                                    .font(.caption)
+                                                    .foregroundColor(Theme.muted)
+                                            }
+                        
+                                            if aiHub.isGenerating {
+                                                ProgressView("ИИ готовит результат…")
+                                                    .tint(Theme.accent)
+                                            }
+                        
+                                            TextEditor(text: $assistantResult)
+                                                .font(.body)
+                                                .padding(8)
+                                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                        
+                                            if let assistantError = assistantError {
+                                                Text(assistantError)
+                                                    .font(.footnote)
+                                                    .foregroundColor(.red)
+                                            }
+                        
+                                            HStack(spacing: 12) {
+                                                Button {
+                                                    runNotebookAssistant()
+                                                } label: {
+                                                    Label("Создать", systemImage: "sparkles")
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .tint(Theme.accent)
+                                                .disabled(aiHub.isGenerating || recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        
+                                                Button {
+                                                    UIPasteboard.general.string = assistantResult
+                                                } label: {
+                                                    Label("Копировать", systemImage: "doc.on.doc")
+                                                }
+                                                .disabled(assistantResult.isEmpty)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding()
+                                        .navigationTitle("ИИ-помощник")
+                                        .navigationBarTitleDisplayMode(.inline)
+                                        .toolbar {
+                                            ToolbarItem(placement: .navigationBarTrailing) {
+                                                Button("Готово") {
+                                                    if aiHub.isGenerating { aiHub.stop() }
+                                                    showAssistantInfo = false
+                                                }
+                                            }
+                                        }
+                                        .onChange(of: aiHub.streamingText) { value in
+                                            assistantResult = value
+                                        }
+                                    }
+                                }
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
@@ -483,79 +556,6 @@ struct NotebookEditorView: View {
                 title = notebook.title
                 paperStyle = notebook.paperStyle
                 selectPage(notebook.pages.first?.id)
-            }
-        }
-        .sheet(isPresented: $showAssistantInfo) {
-            NavigationView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Picker("Задача", selection: $assistantTask) {
-                        Text("Краткий конспект").tag("summary")
-                        Text("Объяснить проще").tag("explain")
-                        Text("Ключевые понятия").tag("concepts")
-                        Text("Карточки для повторения").tag("cards")
-                        Text("Вопросы для проверки").tag("questions")
-                    }
-                    .pickerStyle(.menu)
-
-                    if recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Сначала распознай рукопись на текущей странице — затем ИИ сможет работать с её текстом.")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.muted)
-                    } else {
-                        Text("ИИ обработает распознанный текст текущей страницы. Модель работает локально на устройстве.")
-                            .font(.caption)
-                            .foregroundColor(Theme.muted)
-                    }
-
-                    if aiHub.isGenerating {
-                        ProgressView("ИИ готовит результат…")
-                            .tint(Theme.accent)
-                    }
-
-                    TextEditor(text: $assistantResult)
-                        .font(.body)
-                        .padding(8)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
-
-                    if let assistantError = assistantError {
-                        Text(assistantError)
-                            .font(.footnote)
-                            .foregroundColor(.red)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            runNotebookAssistant()
-                        } label: {
-                            Label("Создать", systemImage: "sparkles")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                        .disabled(aiHub.isGenerating || recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                        Button {
-                            UIPasteboard.general.string = assistantResult
-                        } label: {
-                            Label("Копировать", systemImage: "doc.on.doc")
-                        }
-                        .disabled(assistantResult.isEmpty)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding()
-                .navigationTitle("ИИ-помощник")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Готово") {
-                            if aiHub.isGenerating { aiHub.stop() }
-                            showAssistantInfo = false
-                        }
-                    }
-                }
-                .onChange(of: aiHub.streamingText) { value in
-                    assistantResult = value
-                }
             }
         }
         .sheet(isPresented: $showRecognizedText) {
