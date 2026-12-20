@@ -2923,7 +2923,7 @@ struct RecorderView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Фильтры")
-                    .font(Theme.serif(20, bold: true))
+                    .font(Theme.serif(20, .bold))
                     .foregroundColor(Theme.text)
                 Spacer()
                 if hasActiveFilters {
