@@ -2682,6 +2682,7 @@ struct RecorderView: View {
     @State private var onlyFav = false
     @State private var onlyWithAI = false
     @State private var subjectFilter = ""
+    @State private var showFilterPopover = false
     @State private var started = false
 
     private var filtered: [Rec] {
@@ -2903,25 +2904,131 @@ struct RecorderView: View {
     }
 
     private var filterMenu: some View {
-        Menu {
+        Button {
+            showFilterPopover = true
+        } label: {
+            Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityLabel("Фильтры записей")
+        .popover(isPresented: $showFilterPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            filterPopover
+        }
+    }
+
+    private var hasActiveFilters: Bool {
+        onlyFav || onlyWithAI || !subjectFilter.isEmpty
+    }
+
+    private var filterPopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Фильтры")
+                    .font(Theme.serif(20, bold: true))
+                    .foregroundColor(Theme.text)
+                Spacer()
+                if hasActiveFilters {
+                    Button("Сбросить") {
+                        onlyFav = false
+                        onlyWithAI = false
+                        subjectFilter = ""
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(Theme.accent)
+                }
+            }
+
             Button {
                 onlyFav.toggle()
             } label: {
-                Label("Только избранное", systemImage: onlyFav ? "checkmark" : "star")
+                filterOption(
+                    title: "Только избранное",
+                    subtitle: "Показывать отмеченные записи",
+                    symbol: "star",
+                    isOn: onlyFav
+                )
             }
+            .buttonStyle(.plain)
+
             Button {
                 onlyWithAI.toggle()
             } label: {
-                Label("С разбором ИИ", systemImage: onlyWithAI ? "checkmark" : "sparkles")
+                filterOption(
+                    title: "С разбором ИИ",
+                    subtitle: "Записи с резюме или материалами ИИ",
+                    symbol: "sparkles",
+                    isOn: onlyWithAI
+                )
             }
+            .buttonStyle(.plain)
+
             Divider()
-            Button("Все предметы") { subjectFilter = "" }
-            ForEach(r.subjects, id: \.self) { s in
-                Button(s) { subjectFilter = s }
+
+            Text("ПРЕДМЕТ")
+                .font(.caption.weight(.bold))
+                .tracking(1)
+                .foregroundColor(Theme.muted)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    subjectOption("Все предметы", selected: subjectFilter.isEmpty) {
+                        subjectFilter = ""
+                    }
+                    ForEach(r.subjects, id: \.self) { subject in
+                        subjectOption(subject, selected: subjectFilter == subject) {
+                            subjectFilter = subject
+                        }
+                    }
+                }
             }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease.circle")
+            .frame(maxHeight: 230)
         }
+        .padding(18)
+        .frame(width: 300)
+        .background(Theme.surface)
+    }
+
+    private func filterOption(title: String, subtitle: String, symbol: String, isOn: Bool) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(isOn ? Theme.accent : Theme.muted)
+                .frame(width: 34, height: 34)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.text)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(isOn ? Theme.accent : Theme.muted.opacity(0.55))
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 3)
+    }
+
+    private func subjectOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.text)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(selected ? Theme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusRow: some View {
