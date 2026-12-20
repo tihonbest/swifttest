@@ -385,14 +385,36 @@ private struct AIChatConversationView: View {
     }
 
 
+    private var timeBasedGreeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: return "Доброе утро"
+        case 12..<18: return "Добрый день"
+        case 18..<23: return "Добрый вечер"
+        default: return "Доброй ночи"
+        }
+    }
+
     private var starterPrompts: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("С чего начнём?")
-                .font(Theme.serif(21, .bold))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 27, weight: .medium))
+                    .foregroundColor(Theme.accent)
+                    .padding(.bottom, 2)
+                Text(timeBasedGreeting)
+                    .font(Theme.serif(30, .bold))
+                    .foregroundColor(Theme.text)
+                Text("Я рядом, чтобы помочь разобраться в сложном, придумать идею или решить задачу. С чего начнём?")
+                    .font(.subheadline)
+                    .foregroundColor(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, 8)
+
+            Text("Попробуй спросить")
+                .font(Theme.serif(20, .bold))
                 .foregroundColor(Theme.text)
-            Text("Можно задать вопрос, попросить объяснить тему или прикрепить фотографию задания.")
-                .font(.subheadline)
-                .foregroundColor(Theme.muted)
+
             ForEach(["Объясни тему простыми словами", "Помоги решить задачу по шагам", "Составь краткий конспект"], id: \.self) { prompt in
                 Button {
                     draft = prompt
@@ -414,7 +436,7 @@ private struct AIChatConversationView: View {
             }
         }
         .frame(maxWidth: 620, alignment: .leading)
-        .padding(.top, 24)
+        .padding(.top, 36)
     }
 
     private var modelNotice: some View {
