@@ -1448,7 +1448,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let lang = language
         let ts = tsInTxt
         let th = threads
-        let at = autoTitle
         let wav = Store.wav(id)
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1699,15 +1698,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         reload()
         return n
-    }
-
-    static func makeTitle(_ s: String) -> String {
-        let words = s.split(separator: " ").prefix(6).map { String($0) }
-        var t = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;…—- "))
-        if let f = t.first {
-            t = String(f).uppercased() + String(t.dropFirst())
-        }
-        return t
     }
 
     static func srtTime(_ t: Double) -> String {
@@ -2274,7 +2264,7 @@ final class LocalAIHub: ObservableObject {
             title = words.prefix(8).joined(separator: " ")
         }
         if let first = title.first {
-            title = String(first).uppercased() + title.dropFirst()
+            title = String(first).uppercased() + String(title.dropFirst())
         }
         return String(title.prefix(64))
     }
