@@ -316,10 +316,10 @@ struct NotebookLibraryView: View {
         )) { route in
             NotebookEditorView(notebookID: route.id)
         }
-        .alert("Удалить конспект?", isPresented: Binding(
+        .confirmationDialog("Удалить конспект?", isPresented: Binding(
             get: { notebookToDelete != nil },
             set: { if !$0 { notebookToDelete = nil } }
-        )) {
+        ), titleVisibility: .visible) {
             Button("Удалить", role: .destructive) {
                 if let notebook = notebookToDelete {
                     store.delete(notebook.id)
