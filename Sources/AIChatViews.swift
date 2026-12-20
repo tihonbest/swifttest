@@ -98,118 +98,122 @@ final class AIChatStore: ObservableObject {
 // MARK: - Chat list
 
 struct AIChatListView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = AIChatStore.shared
-    @ObservedObject private var aiHub = LocalAIHub.shared
-    @State private var path: [UUID] = []
+    @State private var activeChatID: UUID?
     @State private var chatToDelete: AIChat?
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ZStack {
-                Background()
-                if store.chats.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 38, weight: .light))
-                            .foregroundColor(Theme.accent)
-                        Text("Твои разговоры с ИИ")
-                            .font(Theme.serif(21, .bold))
-                            .foregroundColor(Theme.text)
-                        Text("Создай чат и общайся с локальной нейросетью. История останется на устройстве.")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.muted)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 340)
-                        Button {
-                            openNewChat()
-                        } label: {
-                            Label("Новый чат", systemImage: "plus")
-                                .font(.headline)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 11)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                        .padding(.top, 5)
-                    }
-                    .padding(28)
-                } else {
-                    List {
-                        ForEach(store.chats) { chat in
-                            NavigationLink(value: chat.id) {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "bubble.left")
-                                        .font(.title3)
-                                        .foregroundColor(Theme.accent)
-                                        .frame(width: 38, height: 38)
-                                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(chat.title)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundColor(Theme.text)
-                                            .lineLimit(1)
-                                        Text(chat.preview)
-                                            .font(.caption)
-                                            .foregroundColor(Theme.muted)
-                                            .lineLimit(2)
-                                    }
-                                    Spacer(minLength: 4)
-                                    Text(chat.updatedAt, style: .relative)
-                                        .font(.caption2)
-                                        .foregroundColor(Theme.muted)
-                                }
-                                .padding(.vertical, 5)
-                            }
-                            .listRowBackground(Theme.surface)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    chatToDelete = chat
-                                } label: {
-                                    Label("Удалить", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                }
-            }
-            .navigationTitle("ИИ")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Готово") { dismiss() }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
+        ZStack {
+            Background()
+            if store.chats.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundColor(Theme.accent)
+                    Text("Твои разговоры с ИИ")
+                        .font(Theme.serif(21, .bold))
+                        .foregroundColor(Theme.text)
+                    Text("Создай чат и общайся с локальной нейросетью. История останется на устройстве.")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
                     Button(action: openNewChat) {
-                        Image(systemName: "square.and.pencil")
+                        Label("Новый чат", systemImage: "plus")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
                     }
-                    .accessibilityLabel("Новый чат")
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                    .padding(.top, 5)
                 }
-            }
-            .navigationDestination(for: UUID.self) { id in
-                AIChatConversationView(chatID: id)
-            }
-            .alert("Удалить чат?", isPresented: Binding(
-                get: { chatToDelete != nil },
-                set: { if !$0 { chatToDelete = nil } }
-            )) {
-                Button("Удалить", role: .destructive) {
-                    if let chat = chatToDelete { store.delete(chat.id) }
-                    chatToDelete = nil
+                .padding(28)
+            } else {
+                List {
+                    ForEach(store.chats) { chat in
+                        NavigationLink(destination: AIChatConversationView(chatID: chat.id)) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "bubble.left")
+                                    .font(.title3)
+                                    .foregroundColor(Theme.accent)
+                                    .frame(width: 38, height: 38)
+                                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(chat.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(Theme.text)
+                                        .lineLimit(1)
+                                    Text(chat.preview)
+                                        .font(.caption)
+                                        .foregroundColor(Theme.muted)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 4)
+                                Text(chat.updatedAt, style: .relative)
+                                    .font(.caption2)
+                                    .foregroundColor(Theme.muted)
+                            }
+                            .padding(.vertical, 5)
+                        }
+                        .listRowBackground(Theme.surface)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                chatToDelete = chat
+                            } label: {
+                                Label("Удалить", systemImage: "trash")
+                            }
+                        }
+                    }
                 }
-                Button("Отмена", role: .cancel) { chatToDelete = nil }
-            } message: {
-                Text("Переписка будет удалена с устройства.")
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
+
+            NavigationLink(
+                destination: Group {
+                    if let id = activeChatID {
+                        AIChatConversationView(chatID: id)
+                    } else {
+                        EmptyView()
+                    }
+                },
+                isActive: Binding(
+                    get: { activeChatID != nil },
+                    set: { if !$0 { activeChatID = nil } }
+                )
+            ) {
+                EmptyView()
+            }
+            .hidden()
+        }
+        .navigationTitle("ИИ")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(action: openNewChat) {
+                    Image(systemName: "square.and.pencil")
+                }
+                .accessibilityLabel("Новый чат")
+            }
+        }
+        .alert("Удалить чат?", isPresented: Binding(
+            get: { chatToDelete != nil },
+            set: { if !$0 { chatToDelete = nil } }
+        )) {
+            Button("Удалить", role: .destructive) {
+                if let chat = chatToDelete { store.delete(chat.id) }
+                chatToDelete = nil
+            }
+            Button("Отмена", role: .cancel) { chatToDelete = nil }
+        } message: {
+            Text("Переписка будет удалена с устройства.")
         }
         .tint(Theme.accent)
     }
 
     private func openNewChat() {
-        let id = store.createChat()
-        path.append(id)
+        activeChatID = store.createChat()
     }
 }
 
@@ -406,7 +410,19 @@ private struct AIChatConversationView: View {
         """
         let system = """
         Ты — универсальный локальный ИИ-помощник внутри приложения. Отвечай на русском языке, если пользователь не попросил другой язык.
-        Давай прямые, точные и полезные ответы. Используй Markdown: заголовки, списки, таблицы и код, когда это помогает пониманию.
+        Давай прямые, точные и полезные ответы. Всегда оформляй ответ в читаемом Markdown, а не сплошным длинным текстом.
+
+        ПРАВИЛА СТРУКТУРЫ:
+        - Начинай с прямого ответа на вопрос.
+        - Если ответ состоит из нескольких смысловых частей, используй короткие заголовки второго уровня (##) и при необходимости подзаголовки (###).
+        - Перечисления и варианты оформляй маркированными списками; последовательность действий — нумерованным списком.
+        - Важные термины, выводы и значения выделяй **полужирным**.
+        - Для сравнений используй Markdown-таблицу, только если она действительно делает сравнение понятнее.
+        - Примеры программного кода оформляй fenced code blocks с указанием языка.
+        - Разбивай текст на короткие абзацы по 2–4 предложения.
+        - Не добавляй заголовки ради заголовков: для простого короткого ответа достаточно одного-двух аккуратных абзацев.
+        - Не оборачивай весь ответ в блок кода. Используй стандартный Markdown без HTML.
+
         Учитывай историю разговора и связывай новые вопросы с предыдущим контекстом. Если не знаешь ответа или данных недостаточно, честно скажи об этом. Не выдумывай факты и источники.
         """
         aiHub.runChat(systemPrompt: system, userPrompt: prompt) { result, error in
