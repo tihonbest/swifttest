@@ -471,7 +471,7 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard let id = downloadingID else { return }
+        guard task === downloadTask, let id = downloadingID else { return }
         let m = Models.info(id)
         let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         let attrs = try? FileManager.default.attributesOfItem(atPath: location.path)
