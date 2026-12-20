@@ -7,6 +7,30 @@ struct NotebookPage: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var title: String
     var createdAt: Date = Date()
+    var paperStyle: String = "ruled"
+    var recognizedText: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, paperStyle, recognizedText
+    }
+
+    init(id: UUID = UUID(), title: String, createdAt: Date = Date(),
+         paperStyle: String = "ruled", recognizedText: String = "") {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.paperStyle = paperStyle
+        self.recognizedText = recognizedText
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Страница"
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        paperStyle = try values.decodeIfPresent(String.self, forKey: .paperStyle) ?? "ruled"
+        recognizedText = try values.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+    }
 }
 
 struct Notebook: Codable, Identifiable, Equatable {
@@ -67,7 +91,7 @@ final class NotebookStore: ObservableObject {
 
     func addPage(to id: UUID) -> UUID? {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return nil }
-        let page = NotebookPage(title: "Страница \(notebooks[index].pages.count + 1)")
+        let page = NotebookPage(title: "Страница \(notebooks[index].pages.count + 1)", paperStyle: notebooks[index].paperStyle)
         notebooks[index].pages.append(page)
         notebooks[index].updatedAt = Date()
         do {
@@ -80,8 +104,21 @@ final class NotebookStore: ObservableObject {
         }
     }
 
-    func updatePaper(_ style: String, in id: UUID) {
-        update(id) { $0.paperStyle = style }
+    func updatePaper(_ style: String, in id: UUID, pageID: UUID? = nil) {
+        update(id) { notebook in
+            notebook.paperStyle = style
+            if let pageID = pageID,
+               let pageIndex = notebook.pages.firstIndex(where: { $0.id == pageID }) {
+                notebook.pages[pageIndex].paperStyle = style
+            }
+        }
+    }
+
+    func saveRecognizedText(_ text: String, in notebookID: UUID, pageID: UUID) {
+        update(notebookID) { notebook in
+            guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            notebook.pages[index].recognizedText = text
+        }
     }
 
     func delete(_ id: UUID) {
@@ -303,6 +340,13 @@ struct NotebookEditorView: View {
     @State private var title = ""
     @State private var showAssistantInfo = false
     @State private var paperStyle = "ruled"
+    @State private var recognitionMode = "auto"
+    @State private var recognizedText = ""
+    @State private var showRecognizedText = false
+    @State private var isRecognizing = false
+    @State private var isExporting = false
+    @State private var exportedPDF: ExportedNotebookPDF?
+    @State private var exportError: String?
 
     private var notebook: Notebook? { store.notebooks.first { $0.id == notebookID } }
     private var page: NotebookPage? { notebook?.pages.first { $0.id == selectedPageID } }
@@ -321,10 +365,42 @@ struct NotebookEditorView: View {
                             Button { setPaper("ruled") } label: { Label("В линейку", systemImage: "text.alignleft") }
                             Button { setPaper("grid") } label: { Label("В клетку", systemImage: "grid") }
                             Button { setPaper("dots") } label: { Label("В точку", systemImage: "circle.grid.3x3") }
+                            Button { setPaper("millimeter") } label: { Label("Миллиметровка", systemImage: "square.grid.4x3.fill") }
                         } label: {
                             Image(systemName: "doc.text")
                                 .font(.title3)
                         }
+                        Menu {
+                            Button("Автоопределение") { recognitionMode = "auto" }
+                            Button("Русский") { recognitionMode = "ru" }
+                            Button("English") { recognitionMode = "en" }
+                            Button("Русский + English") { recognitionMode = "mixed" }
+                        } label: {
+                            Image(systemName: "character.book.closed").font(.title3)
+                        }
+                        .accessibilityLabel("Язык распознавания")
+                        Button {
+                            recognizeCurrentPage()
+                        } label: {
+                            if isRecognizing {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "text.viewfinder").font(.title3)
+                            }
+                        }
+                        .disabled(isRecognizing || page == nil)
+                        .accessibilityLabel("Распознать рукопись")
+                        Button {
+                            exportNotebookPDF()
+                        } label: {
+                            if isExporting {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "square.and.arrow.up").font(.title3)
+                            }
+                        }
+                        .disabled(isExporting)
+                        .accessibilityLabel("Экспортировать PDF")
                         Button { showAssistantInfo = true } label: {
                             Image(systemName: "sparkles").font(.title3)
                         }
@@ -397,20 +473,129 @@ struct NotebookEditorView: View {
         } message: {
             Text("Панель ИИ-помощника появится в следующем этапе и будет подключена к локальной модели. Рукописные заметки уже можно создавать и сохранять.")
         }
+        .sheet(isPresented: $showRecognizedText) {
+            NavigationView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Распознанный текст")
+                        .font(.headline)
+                    TextEditor(text: $recognizedText)
+                        .font(.body)
+                        .padding(8)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                    Text("Распознавание выполняется на устройстве. Результат можно исправить перед копированием.")
+                        .font(.caption)
+                        .foregroundColor(Theme.muted)
+                }
+                .padding()
+                .navigationTitle("Текст страницы")
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Готово") {
+                            if let pageID = selectedPageID {
+                                store.saveRecognizedText(recognizedText, in: notebookID, pageID: pageID)
+                            }
+                            showRecognizedText = false
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            UIPasteboard.general.string = recognizedText
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $exportedPDF) { item in
+            NotebookPDFShareSheet(url: item.url)
+        }
+        .alert("Конспекты", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("ОК") { exportError = nil }
+        } message: {
+            Text(exportError ?? "")
+        }
     }
 
     private func selectPage(_ id: UUID?) {
         selectedPageID = id
         if let id = id {
             drawing = store.drawing(notebookID: notebookID, pageID: id)
+            if let selected = notebook?.pages.first(where: { $0.id == id }) {
+                paperStyle = selected.paperStyle
+                recognizedText = selected.recognizedText
+            }
         } else {
             drawing = PKDrawing()
+            recognizedText = ""
         }
     }
 
     private func setPaper(_ style: String) {
         paperStyle = style
-        store.updatePaper(style, in: notebookID)
+        store.updatePaper(style, in: notebookID, pageID: selectedPageID)
+    }
+
+    private var recognitionLanguages: [String] {
+        switch recognitionMode {
+        case "ru": return ["ru-RU"]
+        case "en": return ["en-US"]
+        case "mixed": return ["ru-RU", "en-US"]
+        default:
+            let preferred = Locale.preferredLanguages.first ?? "ru-RU"
+            let first = preferred.lowercased().hasPrefix("en") ? "en-US" : "ru-RU"
+            return [first, first == "ru-RU" ? "en-US" : "ru-RU"]
+        }
+    }
+
+    private func recognizeCurrentPage() {
+        guard let pageID = selectedPageID else { return }
+        isRecognizing = true
+        Task {
+            do {
+                let text = try await NotebookHandwritingRecognizer.recognize(
+                    drawing,
+                    languages: recognitionLanguages
+                )
+                await MainActor.run {
+                    recognizedText = text
+                    store.saveRecognizedText(text, in: notebookID, pageID: pageID)
+                    isRecognizing = false
+                    showRecognizedText = true
+                }
+            } catch {
+                await MainActor.run {
+                    isRecognizing = false
+                    exportError = "Не удалось распознать рукопись: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func exportNotebookPDF() {
+        guard let notebook = notebook else { return }
+        isExporting = true
+        Task {
+            do {
+                let url = try await NotebookPDFExporter.export(
+                    notebook: notebook,
+                    store: store,
+                    languages: recognitionLanguages
+                )
+                await MainActor.run {
+                    isExporting = false
+                    exportedPDF = ExportedNotebookPDF(url: url)
+                }
+            } catch {
+                await MainActor.run {
+                    isExporting = false
+                    exportError = "Не удалось создать PDF: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 }
 
@@ -424,7 +609,7 @@ private struct PencilCanvas: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isOpaque = false
         view.drawingPolicy = .pencilOnly
-        view.tool = PKInkingTool(.pen, color: .label, width: 3)
+        view.tool = PKInkingTool(.pencil, color: .label, width: 4)
         view.delegate = context.coordinator
         view.alwaysBounceVertical = true
         view.minimumZoomScale = 1
@@ -487,6 +672,21 @@ private struct PaperBackground: View {
                             let rect = CGRect(x: x, y: y, width: 2, height: 2)
                             context.fill(Path(ellipseIn: rect), with: .color(color))
                         }
+                    }
+                case "millimeter":
+                    stride(from: 10.0, through: size.width, by: 10.0).forEach { x in
+                        var path = Path()
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        let alpha = x.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
+                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
+                    }
+                    stride(from: 10.0, through: size.height, by: 10.0).forEach { y in
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        let alpha = y.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
+                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
                     }
                 default:
                     break
