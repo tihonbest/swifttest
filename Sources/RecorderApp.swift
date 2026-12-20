@@ -2490,6 +2490,85 @@ final class LocalAIHub: ObservableObject {
         }
     }
 
+
+    // Runs a conversational turn through the same on-device model used by AI tools.
+    // The chat transcript is supplied by the persistent chat store; no recording artifact is created.
+    func runChat(
+        systemPrompt: String,
+        userPrompt: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        stop()
+        refreshConfig()
+        errorMessage = nil
+        streamingText = ""
+
+        guard isAIEnabled else {
+            let message = "Локальный ИИ выключен в настройках."
+            errorMessage = message
+            completion(nil, message)
+            return
+        }
+
+        guard let modelID = resolvedModelID,
+              let modelPath = LLMModelStore.shared.path(for: modelID) else {
+            let message = "Сначала скачайте модель локального ИИ в Настройках."
+            errorMessage = message
+            completion(nil, message)
+            return
+        }
+
+        let cfg = activeConfig
+        let allowGPU = useGPU && !cfg.isWeakDevice
+        let localRunner = runner
+        let flag = StopFlag()
+        activeStopFlag = flag
+        isGenerating = true
+        activeRecID = "chat"
+
+        currentTask = Task { [weak self] in
+            defer {
+                Task { @MainActor in
+                    guard let self, self.activeStopFlag === flag else { return }
+                    self.isGenerating = false
+                    self.activeRecID = nil
+                    self.activeStopFlag = nil
+                }
+            }
+
+            do {
+                let result = try await Task.detached(priority: .userInitiated) { [weak self] () throws -> String in
+                    return try localRunner.generate(
+                        path: modelPath,
+                        gpu: allowGPU,
+                        system: systemPrompt,
+                        user: userPrompt,
+                        config: cfg,
+                        shouldStop: {
+                            Task.isCancelled || flag.value
+                        },
+                        onText: { chunk in
+                            Task { @MainActor in
+                                guard let self, self.activeStopFlag === flag else { return }
+                                self.streamingText += chunk
+                            }
+                        }
+                    )
+                }.value
+
+                guard !Task.isCancelled, !flag.value, !result.isEmpty else { return }
+                self?.streamingText = result
+                completion(result, nil)
+            } catch {
+                if !Task.isCancelled && !flag.value {
+                    let message = error.localizedDescription
+                    self?.errorMessage = message
+                    completion(nil, message)
+                }
+            }
+        }
+    }
+
 }
 
 
@@ -2587,6 +2666,7 @@ struct RecorderView: View {
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
+    @State private var showAIChats = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
@@ -2730,6 +2810,13 @@ struct RecorderView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
+                        Button {
+                            showAIChats = true
+                        } label: {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                        }
+                        .accessibilityLabel("ИИ")
+
                         if horizontalSizeClass == .regular {
                             Button {
                                 showNotebooks = true
@@ -2758,6 +2845,9 @@ struct RecorderView: View {
         }
         .sheet(isPresented: $showNotebooks) {
             NotebookLibraryView()
+        }
+        .sheet(isPresented: $showAIChats) {
+            AIChatListView()
         }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
