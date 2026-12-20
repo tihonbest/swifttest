@@ -2666,6 +2666,111 @@ struct RecRow: View {
     }
 }
 
+// MARK: - Пустая рабочая область на iPad
+
+private struct WelcomeShortcutCard: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundColor(Theme.accent)
+                .frame(width: 42, height: 42)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.text)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.right")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.muted)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.line, lineWidth: 0.8)
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private struct WelcomeWorkspaceView: View {
+    let onOpenNotebooks: () -> Void
+
+    var body: some View {
+        ZStack {
+            Background()
+            VStack(spacing: 22) {
+                Spacer(minLength: 24)
+
+                Image(systemName: "waveform")
+                    .font(.system(size: 31, weight: .light))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 72, height: 72)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+
+                VStack(spacing: 10) {
+                    Text("Добро пожаловать")
+                        .font(Theme.serif(34, .bold))
+                        .foregroundColor(Theme.text)
+                        .multilineTextAlignment(.center)
+
+                    Text("Твоё пространство для учёбы, идей и новых открытий.")
+                        .font(Theme.serif(18))
+                        .foregroundColor(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+
+                VStack(spacing: 10) {
+                    NavigationLink(destination: AIChatListView()) {
+                        WelcomeShortcutCard(
+                            symbol: "sparkles",
+                            title: "Обсудить с ИИ",
+                            subtitle: "Задавай вопросы и разбирай сложные темы"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onOpenNotebooks) {
+                        WelcomeShortcutCard(
+                            symbol: "book.closed",
+                            title: "Открыть конспекты",
+                            subtitle: "Пиши от руки и собирай учебные материалы"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: 520)
+
+                Text("Выбери запись слева или начни с одного из разделов.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+
+                Spacer(minLength: 24)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
 // MARK: - Главный экран
 
 struct RecorderView: View {
@@ -2838,6 +2943,7 @@ struct RecorderView: View {
                     }
                 }
             }
+            WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true })
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
          .onAppear {
