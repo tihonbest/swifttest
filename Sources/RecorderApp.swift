@@ -3188,12 +3188,19 @@ struct DetailView: View {
                 }
 
                 TextField(
-                    selectedPreset == .custom ? "Например: какие решения приняли на встрече?" : "Уточнение (необязательно)…",
+                    selectedPreset == .custom ? "Например: как работает квантовый компьютер?" : "Уточнение (необязательно)…",
                     text: $customQuestion
                 )
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 0.8))
+
+                if selectedPreset == .custom {
+                    Text("Можно спрашивать о чём угодно — ответ не зависит от текста записи.")
+                        .font(.caption)
+                        .foregroundColor(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 HStack(spacing: 10) {
                     Button {
