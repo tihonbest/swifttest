@@ -85,7 +85,9 @@ public struct AIExecutionConfig: Equatable, Sendable {
         if preferred == .auto {
             if ramGB < 3.5 {
                 effective = .lite
-            } else if ramGB < 5.5 {
+            } else if ramGB < 5.5 || cores <= 5 {
+                // Five-core iPads can have enough RAM for the full profile,
+                // but sustained full-profile inference can monopolize their CPU.
                 effective = .balanced
             } else {
                 effective = .full
@@ -115,7 +117,7 @@ public struct AIExecutionConfig: Equatable, Sendable {
                 contextSize: 2048,
                 batchSize: 256,
                 maxTokens: Int(Double(420) * responseMultiplier),
-                threads: max(2, min(4, cores - 1)),
+                threads: max(2, min(cores <= 5 ? 3 : 4, cores - 1)),
                 maxInputChars: 4800,
                 deviceRAMGB: ramGB,
                 isWeakDevice: isWeak,
@@ -295,6 +297,7 @@ public final class LlamaRunner {
 
         var out = ""
         var bytes: [UInt8] = []
+        var pendingStreamText = ""
         var generated = 0
         while generated < config.maxTokens {
             if shouldStop() { break }
@@ -307,13 +310,22 @@ public final class LlamaRunner {
                 bytes.append(contentsOf: piece[0..<Int(len)].map { UInt8(bitPattern: $0) })
                 if let s = String(bytes: bytes, encoding: .utf8) {
                     out += s
-                    onText(s)
+                    pendingStreamText += s
                     bytes.removeAll()
                 } else if bytes.count > 8 {
                     bytes.removeAll()
                 }
             }
             generated += 1
+
+            // Publish several decoded tokens together instead of scheduling a main-thread
+            // update for every tiny token fragment.
+            if generated % 4 == 0 || pendingStreamText.utf8.count >= 32 {
+                if !pendingStreamText.isEmpty {
+                    onText(pendingStreamText)
+                    pendingStreamText.removeAll(keepingCapacity: true)
+                }
+            }
 
             // A small local model can occasionally enter a paragraph-level repetition loop.
             // Stop only when a substantial trailing block is duplicated verbatim.
@@ -326,6 +338,9 @@ public final class LlamaRunner {
                 llama_decode(ctx, llama_batch_get_one(p, 1))
             }
             if rc != 0 { break }
+        }
+        if !pendingStreamText.isEmpty {
+            onText(pendingStreamText)
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
