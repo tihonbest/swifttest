@@ -211,7 +211,7 @@ public final class LlamaRunner {
         var userLimit = min(user.count, config.maxInputChars)
 
         func tokenizePrompt(systemText: String, userText: String) throws -> [llama_token] {
-            let prompt = "<|im_start|>system\\n\\(systemText)<|im_end|>\\n<|im_start|>user\\n\\(userText)<|im_end|>\\n<|im_start|>assistant\\n"
+            let prompt = "<|im_start|>system\n\(systemText)<|im_end|>\n<|im_start|>user\n\(userText)<|im_end|>\n<|im_start|>assistant\n"
             let byteCount = prompt.utf8.count
             var buffer = [llama_token](repeating: 0, count: byteCount + 16)
             var count = llama_tokenize(vocab, prompt, Int32(byteCount), &buffer, Int32(buffer.count), false, true)
