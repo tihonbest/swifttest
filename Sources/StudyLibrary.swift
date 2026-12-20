@@ -500,7 +500,8 @@ private struct StudyLibraryDetailView: View {
                         }
                     }
 
-                    if item.kind == "Запись" || item.kind == "Конспект" {
+                    if (item.kind == "Запись" || item.kind == "Конспект")
+                        && !item.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         NavigationLink(destination: StudyLabView(
                             recordings: recordings,
                             initialSourceID: item.id
