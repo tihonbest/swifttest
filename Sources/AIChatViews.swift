@@ -286,6 +286,7 @@ private struct AIChatConversationView: View {
     @State private var photoPickerItem: PhotosPickerItem?
     @State private var isPreparingImage = false
     @AppStorage("aiChatResponseMode") private var responseMode = "normal"
+    @AppStorage("aiChatHistoryCount") private var aiChatHistoryCount = 10
     @FocusState private var inputFocused: Bool
 
     private var chat: AIChat? {
@@ -649,7 +650,7 @@ private struct AIChatConversationView: View {
 
             let history = (store.chats.first(where: { $0.id == chatID })?.messages ?? [])
                 .dropLast()
-                .suffix(10)
+                .suffix(aiChatHistoryCount)
                 .map { message in
                     let role = message.role == .user ? "Пользователь" : "Ассистент"
                     let imageText = message.imageOCRText.map { "\nРаспознанный текст с изображения:\n\($0)" } ?? ""
