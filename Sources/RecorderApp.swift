@@ -3041,6 +3041,7 @@ struct DetailView: View {
     @State private var selectedPreset: AITaskPreset = .summary
     @State private var customQuestion = ""
     @State private var copiedAI = false
+    @State private var isPlayerExpanded = false
 
     @State private var shareItem: ShareItem? = nil
     @State private var confirmDelete = false
@@ -3240,10 +3241,8 @@ struct DetailView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundColor(Theme.accent)
             }
-            Text(text)
-                .font(Theme.serif(16))
+            NotebookMarkdownView(markdown: text)
                 .foregroundColor(Theme.text)
-                .lineSpacing(4)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3527,11 +3526,9 @@ struct DetailView: View {
                     }
                 }
             } else {
-                Text(item.text)
-                    .font(Theme.serif(CGFloat(textSize)))
-                    .lineSpacing(6)
-                    .foregroundColor(Theme.text)
+                NotebookMarkdownView(markdown: item.text)
                     .textSelection(.enabled)
+                    .foregroundColor(Theme.text)
             }
         } else {
             let cur = r.playingID == id
@@ -3548,9 +3545,7 @@ struct DetailView: View {
                                 .foregroundColor(Theme.accent)
                                 .frame(width: 44, alignment: .leading)
                                 .padding(.top, 5)
-                            Text(pair.element.s)
-                                .font(Theme.serif(CGFloat(textSize)))
-                                .lineSpacing(4)
+                            NotebookMarkdownView(markdown: pair.element.s)
                                 .foregroundColor(Theme.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -3571,841 +3566,140 @@ struct DetailView: View {
         let isPlaying = active && !r.paused
         let position = active ? r.playPos : 0
         let speedText = r.speed == 1 ? "1×" : (r.speed == 1.5 ? "1.5×" : "2×")
-        return VStack(spacing: 14) {
-            VStack(spacing: 6) {
-                Slider(value: Binding(get: { active ? r.playPos : 0 }, set: { r.seek(to: $0) }),
-                       in: 0...Double(max(1, item.seconds)))
-                    .tint(Theme.accent)
-                    .disabled(!active)
-                HStack {
-                    Text(Fmt.duration(Int(position)))
-                    Spacer()
-                    Text(Fmt.duration(item.seconds))
-                }
-                .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundColor(Theme.muted)
-            }
-            HStack(spacing: 0) {
-                Button { r.skip(-10) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "gobackward.10").font(.title3)
-                        Text("−10 сек").font(.caption2)
-                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                }.disabled(!active)
-                Button { r.playPause(id) } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2.weight(.semibold)).foregroundColor(.white)
-                        .frame(width: 58, height: 58)
-                        .background(Circle().fill(Theme.accent))
-                        .shadow(color: Theme.accent.opacity(0.24), radius: 10, y: 4)
-                }
-                .frame(maxWidth: .infinity)
-                Button { r.skip(10) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "goforward.10").font(.title3)
-                        Text("+10 сек").font(.caption2)
-                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                }.disabled(!active)
-                Button { r.setSpeed(r.speed == 1 ? 1.5 : (r.speed == 1.5 ? 2 : 1)) } label: {
-                    Text(speedText).font(.subheadline.weight(.bold))
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(Theme.accentSoft, in: Capsule())
-                }.frame(maxWidth: .infinity)
-            }
-            .foregroundColor(Theme.text)
-            .buttonStyle(.plain)
-        }
-        .padding(16)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 14, y: 5)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-}
 
-struct RenameSheet: View {
-    @Environment(\.presentationMode) private var presentation
-    @State private var title: String
-    @State private var subject: String
-    let subjects: [String]
-    let onSave: (String, String) -> Void
-
-    init(title: String, subject: String, subjects: [String], onSave: @escaping (String, String) -> Void) {
-        _title = State(initialValue: title)
-        _subject = State(initialValue: subject)
-        self.subjects = subjects
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("Название")) {
-                    TextField("Например: Лекция по физике", text: $title)
-                }
-                Section(header: Text("Предмет")) {
-                    TextField("Например: Физика", text: $subject)
-                    if !subjects.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack {
-                                ForEach(subjects, id: \.self) { s in
-                                    Button(s) { subject = s }
-                                        .buttonStyle(.borderless)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Capsule().fill(Theme.accentSoft))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Запись")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Отмена") { presentation.wrappedValue.dismiss() }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Сохранить") {
-                        onSave(title.trimmingCharacters(in: .whitespaces),
-                               subject.trimmingCharacters(in: .whitespaces))
-                        presentation.wrappedValue.dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-// MARK: - Настройки (Whisper + Локальный ИИ)
-
-struct SettingsView: View {
-    @ObservedObject var r: Recorder
-    @ObservedObject private var store = ModelStore.shared
-    @ObservedObject private var llmStore = LLMModelStore.shared
-    @ObservedObject private var aiHub = LocalAIHub.shared
-    @Environment(\.presentationMode) private var presentation
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    @AppStorage("modelID") private var modelID = "base"
-    @AppStorage("llmModelID") private var llmModelID = "qwen25-0.5b"
-    @AppStorage("aiEnabled") private var aiEnabled = true
-    @AppStorage("aiPerfMode") private var aiPerfMode = "auto"
-    @AppStorage("aiUseGPU") private var aiUseGPU = false
-    @AppStorage("autoAISummary") private var autoAISummary = false
-
-    @AppStorage("lang") private var lang = "ru"
-    @AppStorage("auto") private var auto = true
-    @AppStorage("tsInTxt") private var tsInTxt = false
-    @AppStorage("chunk") private var chunk = 10
-    @AppStorage("haptics") private var haptics = true
-    @AppStorage("lock") private var lock = false
-    @AppStorage("threads") private var threads = 0
-    @AppStorage("onlyCharging") private var onlyCharging = false
-    @AppStorage("autoTitle") private var autoTitle = true
-    @AppStorage("lowBatStop") private var lowBatStop = true
-    @AppStorage("autoStart") private var autoStart = false
-    @AppStorage("theme") private var theme = 0
-    @AppStorage("accentColor") private var accentColor = 0
-    @AppStorage("textSize") private var textSize = 18
-    @AppStorage("compactRows") private var compactRows = false
-    @AppStorage("recordSortOrder") private var recordSortOrder = 0
-    @AppStorage("notifyOn") private var notifyOn = true
-    @AppStorage("keepAwake") private var keepAwake = true
-    @AppStorage("cleanDays") private var cleanDays = 0
-    @AppStorage("liveOn") private var liveOn = false
-    @AppStorage("backupDays") private var backupDays = 7
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("onboardingStep") private var onboardingStep = 0
-
-    @State private var confirmFree = false
-    @State private var shareItem: ShareItem? = nil
-
-    private var deviceGB: Double {
-        Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
-    }
-
-    private var recommended: ModelInfo {
-        if deviceGB < 3 { return Models.info("base") }
-        if deviceGB < 5 { return Models.info("small") }
-        return Models.info("medium")
-    }
-
-    private func blocked(_ m: ModelInfo) -> Bool { deviceGB < m.blockBelow }
-    private func warned(_ m: ModelInfo) -> Bool { deviceGB < m.warnBelow }
-
-    private var version: String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        return "Версия \(v)"
-    }
-
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Background()
-                List {
-                    settingsLink("Искусственный интеллект", detail: "Модели, производительность и GPU", icon: "brain") {
-                        Form { localAISection; modelSection }
-                    }
-                    settingsLink("Расшифровка", detail: "Язык, точность и обработка речи", icon: "text.alignleft") {
-                        Form { transcribeSection }
-                    }
-                    settingsLink("Запись", detail: "Микрофон, поведение и сохранение", icon: "mic") {
-                        Form { recordSection }
-                    }
-                    if horizontalSizeClass == .regular {
-                        settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
-                            Form { notebookSection }
-                        }
-                    }
-                    settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
-                        Form { appearanceSection }
-                    }
-                    settingsLink("Уведомления", detail: "Оповещения и фоновые действия", icon: "bell") {
-                        Form { notifySection }
-                    }
-                    settingsLink("Хранилище и приватность", detail: "Файлы, резервные копии и данные", icon: "externaldrive") {
-                        Form { privacySection; storageSection; statsSection }
-                    }
-                    settingsLink("Дополнительно", detail: "Общие параметры и знакомство", icon: "slider.horizontal.3") {
-                        Form { otherSection; onboardingSection }
-                    }
-                }
-                .modifier(CompatibleScrollContentBackground())
-            }
-            .navigationTitle("Настройки")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Готово") { presentation.wrappedValue.dismiss() }
-                }
-            }
-            .sheet(item: $shareItem) { item in ShareSheet(items: [item.url]) }
-            .alert("Удалить аудио?", isPresented: $confirmFree) {
-                Button("Удалить", role: .destructive) { _ = r.freeSpace() }
-                Button("Отмена", role: .cancel) {}
-            } message: {
-                Text("У всех расшифрованных записей останется только текст.")
-            }
-        }
-        .navigationViewStyle(DoubleColumnNavigationViewStyle())
-    }
-
-    private func settingsLink<Destination: View>(_ title: String, detail: String, icon: String,
-                                                  @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink(destination: destination().navigationTitle(title).navigationBarTitleDisplayMode(.inline)) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.title3).foregroundColor(Theme.accent)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundColor(Theme.text)
-                    Text(detail).font(.caption).foregroundColor(Theme.muted)
-                }
-            }.padding(.vertical, 5)
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private var onboardingSection: some View {
-        Section(
-            header: Text("Знакомство с приложением"),
-            footer: Text("Можно пройти короткое знакомство ещё раз в любой момент.")
-        ) {
-            Button {
-                onboardingStep = 0
-                hasCompletedOnboarding = false
-                presentation.wrappedValue.dismiss()
-            } label: {
-                Label("Показать приветствие", systemImage: "sparkles")
-                    .foregroundColor(Theme.accent)
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Настройки рукописных конспектов (iPad)
-
-    @AppStorage("notebookDefaultPaperStyle") private var notebookDefaultPaperStyle = "ruled"
-    @AppStorage("notebookRecognitionMode") private var notebookRecognitionMode = "auto"
-    @AppStorage("notebookAssistantTask") private var notebookAssistantTask = "summary"
-    @AppStorage("notebookAIDetail") private var notebookAIDetail = "balanced"
-    @AppStorage("notebookAIIncludeDefinitions") private var notebookAIIncludeDefinitions = true
-    @AppStorage("notebookAIIncludeExamples") private var notebookAIIncludeExamples = true
-
-    private var notebookSection: some View {
-        Group {
-            Section(header: Text("Новые страницы"),
-                    footer: Text("Шаблон применяется к новым конспектам. У существующих страниц оформление не изменится.")) {
-                Picker("Шаблон листа", selection: $notebookDefaultPaperStyle) {
-                    Text("В линейку").tag("ruled")
-                    Text("В клетку").tag("grid")
-                    Text("В точку").tag("dots")
-                    Text("Миллиметровка").tag("millimeter")
-                    Text("Чистый лист").tag("blank")
-                }
-            }
-            Section(header: Text("Распознавание рукописи"),
-                    footer: Text("Язык можно изменить и непосредственно в редакторе страницы.")) {
-                Picker("Язык по умолчанию", selection: $notebookRecognitionMode) {
-                    Text("Авто").tag("auto")
-                    Text("Русский").tag("ru")
-                    Text("English").tag("en")
-                    Text("Русский + English").tag("mixed")
-                }
-            }
-            Section(header: Text("ИИ-помощник"),
-                    footer: Text("Параметры применяются к новым запросам ИИ и не меняют уже созданные результаты.")) {
-                Picker("Задача при открытии", selection: $notebookAssistantTask) {
-                    Text("Краткий конспект").tag("summary")
-                    Text("Объяснить проще").tag("explain")
-                    Text("Ключевые понятия").tag("concepts")
-                    Text("Карточки для повторения").tag("cards")
-                    Text("Вопросы для проверки").tag("questions")
-                }
-                Picker("Подробность конспекта", selection: $notebookAIDetail) {
-                    Text("Кратко").tag("concise")
-                    Text("Сбалансированно").tag("balanced")
-                    Text("Подробно").tag("detailed")
-                }
-                Toggle("Добавлять определения терминов", isOn: $notebookAIIncludeDefinitions)
-                Toggle("Добавлять примеры из материала", isOn: $notebookAIIncludeExamples)
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Локальный ИИ (Qwen 2.5)
-
-    private var localAISection: some View {
-        Section(
-            header: Text("Локальный ИИ (резюме и задачи)"),
-            footer: VStack(alignment: .leading, spacing: 4) {
-                if let e = llmStore.error {
-                    Text(e).foregroundColor(.red)
-                }
-                Text("На устройствах с небольшим объёмом памяти выбирайте компактную модель и режим «Лёгкий» или «Авто».")
-            }
-        ) {
-            Toggle("Включить локальный ИИ", isOn: $aiEnabled)
-
-            if aiEnabled {
-                Picker("Режим работы", selection: $aiPerfMode) {
-                    ForEach(AIPerformanceMode.allCases) { mode in
-                        Text(mode.title).tag(mode.rawValue)
-                    }
-                }
-                .onChange(of: aiPerfMode) { _ in
-                    aiHub.refreshConfig()
-                }
-
-                Toggle("Использовать GPU-ускорение", isOn: $aiUseGPU)
-                Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
-
-                ForEach(LLMModels.all) { m in
-                    llmModelRow(m)
-                }
-
-                Button("Выгрузить модель ИИ из памяти") {
-                    aiHub.unloadModel()
-                }
-                .foregroundColor(Theme.accent)
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private func llmModelRow(_ m: LLMModelInfo) -> some View {
-        let tooHeavy = deviceGB < m.minRAMGB
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: llmModelID == m.id ? "largecircle.fill.circle" : "circle")
-                    .foregroundColor(Theme.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(m.title) · \(m.sizeMB) МБ")
-                        .font(.subheadline.weight(.semibold))
-                    Text(tooHeavy ? "\(m.note) (На этом устройстве мало памяти, возможны сбои)" : m.note)
-                        .font(.footnote)
-                        .foregroundColor(tooHeavy ? .orange : .secondary)
-                }
-                Spacer()
-                llmModelAction(m)
-            }
-            if llmStore.downloadingID == m.id {
-                ProgressView(value: llmStore.progress).tint(Theme.accent)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if llmStore.installed.contains(m.id) {
-                llmModelID = m.id
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func llmModelAction(_ m: LLMModelInfo) -> some View {
-        if llmStore.downloadingID == m.id {
-            Button("Отмена") { llmStore.cancel() }
-                .buttonStyle(.borderless)
-        } else if llmStore.installed.contains(m.id) {
-            Button {
-                llmStore.remove(m)
-            } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-        } else {
-            Button("Скачать") { llmStore.download(m) }
-                .buttonStyle(.borderless)
-                .disabled(llmStore.downloadingID != nil)
-        }
-    }
-
-    // Модель Whisper
-
-    private var modelSection: some View {
-        Section(header: Text("Модель расшифровки речи"), footer: modelFooter) {
-            ForEach(Models.all) { m in
-                modelRow(m)
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private var modelFooter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let e = store.error {
-                Text(e).foregroundColor(.red)
-            }
-            Text("Память устройства: \(String(format: "%.1f", deviceGB)) ГБ. Рекомендуем: \(recommended.title).")
-            Text("Нажми на скачанную модель, чтобы выбрать её. Во время скачивания держи приложение открытым.")
-        }
-    }
-
-    private func modelNote(_ m: ModelInfo) -> String {
-        if blocked(m) { return "Не подходит для этого устройства (мало памяти)" }
-        if warned(m) { return m.note + ". На этом устройстве может вылетать" }
-        return m.note
-    }
-
-    private func modelRow(_ m: ModelInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: modelID == m.id ? "largecircle.fill.circle" : "circle")
-                    .foregroundColor(Theme.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(m.title) · \(m.sizeMB) МБ").font(.headline)
-                    Text(modelNote(m)).font(.footnote).foregroundColor(.secondary)
-                }
-                Spacer()
-                modelAction(m)
-            }
-            if store.downloadingID == m.id {
-                ProgressView(value: store.progress).tint(Theme.accent)
-            }
-        }
-        .contentShape(Rectangle())
-        .opacity(blocked(m) ? 0.5 : 1)
-        .onTapGesture {
-            if store.installed.contains(m.id) && !blocked(m) { modelID = m.id }
-        }
-    }
-
-    @ViewBuilder private func modelAction(_ m: ModelInfo) -> some View {
-        if store.downloadingID == m.id {
-            Button("Отмена") { store.cancel() }
-                .buttonStyle(.borderless)
-        } else if store.installed.contains(m.id) {
-            if m.bundled {
-                Text("встроена").font(.caption).foregroundColor(.secondary)
-            } else {
-                Button {
-                    store.remove(m)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-            }
-        } else if blocked(m) {
-            Text("недоступна").font(.caption).foregroundColor(.secondary)
-        } else {
-            Button("Скачать") { store.download(m) }
-                .buttonStyle(.borderless)
-                .disabled(store.downloadingID != nil)
-        }
-    }
-
-    // Расшифровка
-
-    private var transcribeSection: some View {
-        Section(header: Text("Расшифровка"),
-                footer: Text("«Авто» для потоков подбирает число под процессор. Режим «только на зарядке» бережёт батарею старого телефона: очередь подождёт, пока ты подключишь зарядку. Для смысловых названий нужна скачанная локальная модель ИИ; без неё останется дата записи.")) {
-            Picker("Язык", selection: $lang) {
-                Text("Русский").tag("ru")
-                Text("English").tag("en")
-                Text("Авто").tag("auto")
-            }
-            .pickerStyle(.segmented)
-            Toggle("Расшифровывать сразу после записи", isOn: $auto)
-            Toggle("Только когда телефон на зарядке", isOn: $onlyCharging)
-            Picker("Потоков процессора", selection: $threads) {
-                Text("Авто").tag(0)
-                Text("1").tag(1)
-                Text("2").tag(2)
-                Text("4").tag(4)
-                Text("6").tag(6)
-            }
-            Toggle("Нейросеть придумывает названия заметок", isOn: $autoTitle)
-            Toggle("Метки времени в .txt файле", isOn: $tsInTxt)
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Запись
-
-    private var recordFootnote: String {
-        var t = "Длинная запись пишется частями, потом они склеиваются в одну запись, а сами части остаются резервными копиями на случай сбоя. При заряде 5% запись сохраняется и останавливается сама."
-        t += "\n\nРасшифровка на лету превращает речь в текст прямо во время записи. Нужен быстрый телефон: на слабом (например, iPhone 7) приложение само её отключит, если не успевает за речью."
-        let rtf = UserDefaults.standard.double(forKey: "rtfLive_\(modelID)")
-        if rtf > 0 {
-            t += " Последнее измерение для этой модели: \(String(format: "%.2f", rtf)) (меньше 1 значит быстрее речи)."
-        }
-        return t
-    }
-
-    private var recordSection: some View {
-        Section(header: Text("Запись"), footer: Text(recordFootnote)) {
-            Toggle("Расшифровка на лету", isOn: $liveOn)
-            Picker("Длина резервной части", selection: $chunk) {
-                ForEach([5, 10, 15, 30], id: \.self) { m in
-                    Text("\(m) мин").tag(m)
-                }
-            }
-            Picker("Хранить резервные части", selection: $backupDays) {
-                Text("Не хранить").tag(0)
-                Text("1 день").tag(1)
-                Text("7 дней").tag(7)
-                Text("30 дней").tag(30)
-                Text("Всегда").tag(3650)
-            }
-            Toggle("Сохранить запись при заряде 5%", isOn: $lowBatStop)
-            Toggle("Начинать запись при запуске приложения", isOn: $autoStart)
-            Toggle("Вибрация", isOn: $haptics)
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Внешний вид
-
-    private var appearanceSection: some View {
-        Section(header: Text("Внешний вид")) {
-            Picker("Тема", selection: $theme) {
-                Text("Системная").tag(0)
-                Text("Светлая").tag(1)
-                Text("Тёмная").tag(2)
-            }
-            .pickerStyle(.segmented)
-            Picker("Цвет акцента", selection: $accentColor) {
-                Text("Розовый").tag(0)
-                Text("Синий").tag(1)
-                Text("Зелёный").tag(2)
-                Text("Фиолетовый").tag(3)
-                Text("Янтарный").tag(4)
-            }
-            .pickerStyle(.menu)
-            Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
-            Toggle("Компактный список записей", isOn: $compactRows)
-            Picker("Сортировка записей", selection: $recordSortOrder) {
-                Text("Сначала новые").tag(0)
-                Text("По названию").tag(1)
-                Text("Сначала длинные").tag(2)
-                Text("Сначала короткие").tag(3)
-            }
-            .pickerStyle(.menu)
-            Text("Так будет выглядеть расшифровка лекции.")
-                .font(Theme.serif(CGFloat(textSize)))
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Уведомления и экран
-
-    private var notifySection: some View {
-        Section(header: Text("Уведомления и экран")) {
-            Toggle("Уведомление, когда расшифровка готова", isOn: $notifyOn)
-            Toggle("Не гасить экран во время расшифровки", isOn: $keepAwake)
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Приватность
-
-    private var privacySection: some View {
-        Section(header: Text("Приватность")) {
-            Toggle("Защита паролем или Touch ID", isOn: $lock)
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Хранилище
-
-    private var storageSection: some View {
-        Section(header: Text("Хранилище"),
-                footer: Text("Автоудаление убирает только аудио уже расшифрованных записей, текст остаётся.")) {
-            HStack {
-                Text("Аудио занимает")
-                Spacer()
-                Text(Fmt.bytes(r.audioBytes)).foregroundColor(.secondary)
-            }
-            Picker("Автоудаление аудио", selection: $cleanDays) {
-                Text("Выкл").tag(0)
-                Text("Через 7 дней").tag(7)
-                Text("Через 30 дней").tag(30)
-                Text("Через 90 дней").tag(90)
-            }
-            Button("Удалить аудио у расшифрованных записей") { confirmFree = true }
-            Button("Экспортировать все тексты одним файлом") {
-                if let u = r.exportAll() { shareItem = ShareItem(url: u) }
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    // Статистика
-
-    private var statsSection: some View {
-        let totalSec = r.recs.reduce(0) { $0 + $1.seconds }
-        let words = r.recs.reduce(0) { $0 + $1.text.split(separator: " ").count }
-        return Section(header: Text("Статистика")) {
-            statRow("Записей", "\(r.recs.count)")
-            statRow("Всего аудио", Fmt.duration(totalSec))
-            statRow("Слов в расшифровках", "\(words)")
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private func statRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value).foregroundColor(.secondary)
-        }
-    }
-
-    // Прочее
-
-    private var otherSection: some View {
-        Section {
-            NavigationLink("Сохранённые фразы (\(r.saved.count))") {
-                SavedPhrasesView(r: r)
-            }
-            HStack {
-                Text("Версия")
-                Spacer()
-                Text(version).foregroundColor(.secondary)
-            }
-        }
-        .listRowBackground(Theme.surface)
-    }
-}
-
-struct SavedPhrasesView: View {
-    @ObservedObject var r: Recorder
-
-    var body: some View {
-        List {
-            if r.saved.isEmpty {
-                Text("Пока пусто. Нажми ★ на карточке «Фраза дня».")
-                    .foregroundColor(.secondary)
-            }
-            ForEach(r.saved, id: \.self) { p in
-                Text("«\(p)»").font(.system(.body, design: .serif))
-            }
-            .onDelete { r.removeSaved(at: $0) }
-        }
-        .navigationTitle("Сохранённые фразы")
-    }
-}
-
-// MARK: - Первое знакомство
-
-private struct OnboardingPage {
-    let eyebrow: String
-    let title: String
-    let detail: String
-    let symbol: String
-    let bullets: [String]
-}
-
-struct FirstLaunchOnboardingView: View {
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("onboardingStep") private var savedStep = 0
-    @State private var step = 0
-    @State private var appeared = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    private var pages: [OnboardingPage] {
-        var common = [
-            OnboardingPage(eyebrow: "LECTURE AI", title: "Важные мысли — в одном месте.", detail: "Записывай занятия, получай расшифровку и превращай материал в понятные заметки. Всё хранится локально на устройстве.", symbol: "waveform", bullets: ["Записи и тексты остаются на устройстве", "Интерфейс адаптируется к размеру экрана"]),
-            OnboardingPage(eyebrow: "01 · ЗАПИСЬ", title: "Сосредоточься на занятии.", detail: "Запускай запись одним нажатием. Приложение сохранит аудио, а длинные занятия сможет обрабатывать частями.", symbol: "record.circle", bullets: ["Запись можно остановить в любой момент", "Есть режим расшифровки на лету"]),
-            OnboardingPage(eyebrow: "02 · РАСШИФРОВКА", title: "Речь становится доступным текстом.", detail: "Whisper распознаёт речь прямо на устройстве. Ищи по тексту и быстро возвращайся к нужным фрагментам.", symbol: "text.alignleft", bullets: ["Выбор модели и языка", "Автоматическое распознавание или ручной запуск"]),
-            OnboardingPage(eyebrow: "03 · ЛОКАЛЬНЫЙ ИИ", title: "Из материала — в результат.", detail: "Создавай резюме, списки задач, учебные конспекты и карточки. Локальная модель обрабатывает запросы на устройстве.", symbol: "sparkles", bullets: ["Несколько режимов работы", "Настраиваемая подробность и структура"]),
-            OnboardingPage(eyebrow: "04 · БИБЛИОТЕКА", title: "Все занятия под рукой.", detail: "Собирай библиотеку записей, используй поиск, избранное и сортировку, чтобы не терять важное.", symbol: "books.vertical", bullets: ["Поиск по названию и расшифровкам", "Быстрый доступ к сохранённым материалам"]),
-            OnboardingPage(eyebrow: "05 · ТВОЁ ПРОСТРАНСТВО", title: "Настрой приложение под себя.", detail: "Выбирай оформление, цвет акцента, размер текста и поведение записи. Основные параметры можно изменить позже.", symbol: "slider.horizontal.3", bullets: ["Светлая, тёмная или системная тема", "Настройки не затрагивают сохранённые записи"])
-        ]
-        if horizontalSizeClass == .regular {
-            common.insert(
-                OnboardingPage(eyebrow: "06 · APPLE PENCIL", title: "Пиши и рисуй прямо на iPad.", detail: "Создавай рукописные конспекты, переключай шаблоны страниц и сохраняй записи пера в отдельных блокнотах.", symbol: "pencil.tip.crop.circle", bullets: ["Листы в линейку, клетку, точку и другие шаблоны", "Рукописные страницы сохраняются автоматически"]),
-                at: 5
-            )
-            common.insert(
-                OnboardingPage(eyebrow: "07 · ТЕКСТ И PDF", title: "От рукописи — к готовому документу.", detail: "Распознавай рукописный текст, исправляй результат, используй ИИ-помощника и экспортируй многостраничный PDF.", symbol: "doc.richtext", bullets: ["Распознавание на устройстве", "PDF можно отправить или сохранить в Файлы"]),
-                at: 6
-            )
-            common.append(
-                OnboardingPage(eyebrow: "08 · НАСТРОЙКИ КОНСПЕКТОВ", title: "Управляй своим способом учиться.", detail: "Задай шаблон новых страниц, язык распознавания и формат работы ИИ. Настройки конспектов находятся в отдельном разделе.", symbol: "slider.horizontal.3", bullets: ["Параметры по умолчанию для новых страниц", "Подробность, определения и примеры в ИИ-конспектах"])
-            )
-        }
-        return common
-    }
-
-    private var current: OnboardingPage { pages[min(step, pages.count - 1)] }
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                RadialGradient(colors: [Theme.accent.opacity(0.18), .clear], center: .topTrailing, startRadius: 20, endRadius: proxy.size.width * 0.9)
-                    .ignoresSafeArea()
-
-                VStack(spacing: 0) {
+        return Group {
+            if isPlayerExpanded {
+                VStack(spacing: 12) {
                     HStack {
-                        HStack(spacing: 8) {
-                            Image(systemName: "waveform").font(.system(size: 17, weight: .bold)).foregroundColor(Theme.accent)
-                            Text("LECTURE AI").font(.system(size: 12, weight: .bold, design: .rounded)).tracking(2.2)
-                        }
-                        Spacer()
-                        Button("Пропустить") { finish() }
-                            .font(.subheadline.weight(.medium))
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 18)
-
-                    Spacer(minLength: 18)
-
-                    VStack(spacing: 0) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                                .fill(Theme.accent.opacity(0.09))
-                                .frame(width: min(proxy.size.width * 0.58, 270), height: min(proxy.size.width * 0.58, 270))
-                            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                .stroke(Theme.accent.opacity(0.18), lineWidth: 1)
-                                .frame(width: min(proxy.size.width * 0.48, 222), height: min(proxy.size.width * 0.48, 222))
-                            Image(systemName: current.symbol)
-                                .font(.system(size: min(proxy.size.width * 0.19, 88), weight: .light))
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(Theme.accent)
-                                .scaleEffect(appeared ? 1 : 0.82)
-                                .opacity(appeared ? 1 : 0.5)
-                        }
-                        .frame(height: min(proxy.size.width * 0.64, 292))
-                        .animation(.spring(response: 0.55, dampingFraction: 0.72), value: step)
-                        .padding(.bottom, 30)
-
-                        Text(current.eyebrow)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .tracking(2)
+                        Label("ПЛЕЕР", systemImage: "waveform")
+                            .font(.caption.weight(.bold))
                             .foregroundColor(Theme.accent)
-                            .padding(.bottom, 12)
-
-                        Text(current.title)
-                            .font(.system(size: horizontalSizeClass == .regular ? 38 : 32, weight: .bold, design: .rounded))
-                            .multilineTextAlignment(.center)
-                            .foregroundColor(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 18)
-
-                        Text(current.detail)
-                            .font(.system(size: 16))
-                            .lineSpacing(5)
-                            .multilineTextAlignment(.center)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 540)
-                            .padding(.top, 14)
-                            .padding(.horizontal, 24)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(current.bullets, id: \.self) { item in
-                                HStack(alignment: .top, spacing: 11) {
-                                    Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accent)
-                                    Text(item).font(.subheadline).foregroundColor(.primary.opacity(0.82))
-                                }
+                        Spacer()
+                        Text(item.title)
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                            .lineLimit(1)
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                isPlayerExpanded = false
                             }
-                        }
-                        .frame(maxWidth: 500, alignment: .leading)
-                        .padding(.top, 25)
-                        .padding(.horizontal, 30)
-                    }
-                    .id(step)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
-                    .animation(.easeInOut(duration: 0.28), value: step)
-
-                    Spacer(minLength: 18)
-
-                    VStack(spacing: 18) {
-                        HStack(spacing: 7) {
-                            ForEach(pages.indices, id: \.self) { index in
-                                Capsule()
-                                    .fill(index == step ? Theme.accent : Color.secondary.opacity(0.22))
-                                    .frame(width: index == step ? 25 : 7, height: 7)
-                                    .animation(.spring(response: 0.35), value: step)
-                            }
-                        }
-
-                        Button(action: advance) {
-                            HStack(spacing: 10) {
-                                Text(step == pages.count - 1 ? "Начать работу" : "Продолжить")
-                                Image(systemName: step == pages.count - 1 ? "checkmark" : "arrow.right")
-                            }
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: 500)
-                            .frame(height: 56)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .shadow(color: Theme.accent.opacity(0.25), radius: 16, y: 7)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(Theme.text)
+                                .frame(width: 34, height: 30)
+                                .background(Theme.accentSoft, in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 24)
+                        .accessibilityLabel("Свернуть плеер")
                     }
-                    .padding(.bottom, max(proxy.safeAreaInsets.bottom == 0 ? 22 : 14, 14))
+
+                    VStack(spacing: 5) {
+                        Slider(value: Binding(get: { active ? r.playPos : 0 }, set: { r.seek(to: $0) }),
+                               in: 0...Double(max(1, item.seconds)))
+                            .tint(Theme.accent)
+                            .disabled(!active)
+                        HStack {
+                            Text(Fmt.duration(Int(position)))
+                            Spacer()
+                            Text(Fmt.duration(item.seconds))
+                        }
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundColor(Theme.muted)
+                    }
+
+                    HStack(spacing: 0) {
+                        Button { r.skip(-10) } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "gobackward.10").font(.title3)
+                                Text("−10 сек").font(.caption2)
+                            }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                        }.disabled(!active)
+
+                        Button { r.playPause(id) } label: {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.title2.weight(.semibold)).foregroundColor(.white)
+                                .frame(width: 56, height: 56)
+                                .background(Circle().fill(Theme.accent))
+                                .shadow(color: Theme.accent.opacity(0.24), radius: 10, y: 4)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        Button { r.skip(10) } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "goforward.10").font(.title3)
+                                Text("+10 сек").font(.caption2)
+                            }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                        }.disabled(!active)
+
+                        Button { r.setSpeed(r.speed == 1 ? 1.5 : (r.speed == 1.5 ? 2 : 1)) } label: {
+                            Text(speedText).font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(Theme.accentSoft, in: Capsule())
+                        }.frame(maxWidth: .infinity)
+                    }
+                    .foregroundColor(Theme.text)
+                    .buttonStyle(.plain)
                 }
-                .frame(maxWidth: horizontalSizeClass == .regular ? 900 : 760)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .onAppear {
-                step = min(max(savedStep, 0), pages.count - 1)
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.08)) { appeared = true }
-            }
-            .onChange(of: step) { newValue in savedStep = newValue }
-        }
-    }
+                .padding(15)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 14, y: 5)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                HStack(spacing: 12) {
+                    Button { r.playPause(id) } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Circle().fill(Theme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPlaying ? "Пауза" : "Воспроизвести")
 
-    private func advance() {
-        if step < pages.count - 1 {
-            withAnimation { step += 1 }
-        } else {
-            finish()
-        }
-    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(item.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(Theme.text)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(Fmt.duration(Int(position))) / \(Fmt.duration(item.seconds))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(Theme.muted)
+                        }
+                        Slider(value: Binding(get: { active ? r.playPos : 0 }, set: { r.seek(to: $0) }),
+                               in: 0...Double(max(1, item.seconds)))
+                            .tint(Theme.accent)
+                            .disabled(!active)
+                            .controlSize(.mini)
+                    }
 
-    private func finish() {
-        savedStep = 0
-        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboarding = true }
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            isPlayerExpanded = true
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(Theme.text)
+                            .frame(width: 34, height: 34)
+                            .background(Theme.accentSoft, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Развернуть плеер")
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(Theme.surface.opacity(0.98), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
+                .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isPlayerExpanded)
     }
 }
