@@ -256,11 +256,11 @@ public final class LlamaRunner {
 
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40))
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9, 1))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.8, 1))
         // Apply repetition penalty after top-k/top-p to keep sampling efficient.
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(96, 1.12, 0.0, 0.0))
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.3))
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(64, 1.05, 0.0, 0.0))
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7))
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
 
         let step = max(1, Int(config.batchSize))
