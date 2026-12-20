@@ -1239,9 +1239,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             m.segs = segs
             m.model = effectiveModel
             m.live = true
-            if autoTitle && m.title.isEmpty, let first = segs.first {
-                m.title = Recorder.makeTitle(first.s)
-            }
             Store.saveMeta(id, m)
             try? Recorder.render(segs, ts: tsInTxt).write(to: Store.txt(id), atomically: true, encoding: .utf8)
             liveSegs = []
@@ -1522,9 +1519,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if !cancelled && failed == nil {
                 var meta = Store.loadMeta(id)
                 meta.proc = sec
-                if at && meta.title.isEmpty, let first = segs.first {
-                    meta.title = Recorder.makeTitle(first.s)
-                }
                 Store.saveMeta(id, meta)
             }
             self.transcriptionLock.unlock()
@@ -1550,8 +1544,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func notifyDone(_ id: String) {
-        if UserDefaults.standard.bool(forKey: "autoAISummary") {
-            Task { @MainActor in
+        Task { @MainActor in
+            if self.autoTitle {
+                await LocalAIHub.shared.generateTitleIfNeeded(recID: id, recorder: self)
+            }
+            if UserDefaults.standard.bool(forKey: "autoAISummary") {
                 LocalAIHub.shared.autoSummarizeIfReady(recID: id, recorder: self)
             }
         }
@@ -2174,6 +2171,112 @@ final class LocalAIHub: ObservableObject {
         currentTask = nil
         isGenerating = false
         activeRecID = nil
+    }
+
+    /// Creates a short semantic title from the complete transcript after transcription finishes.
+    /// Existing user-provided titles are never overwritten.
+    func generateTitleIfNeeded(recID: String, recorder: Recorder) async {
+        guard UserDefaults.standard.object(forKey: "autoTitle") as? Bool ?? true else { return }
+        guard Store.loadMeta(recID).title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard isAIEnabled, let mid = resolvedModelID,
+              let modelPath = LLMModelStore.shared.path(for: mid) else { return }
+
+        let storedText = (try? String(contentsOf: Store.txt(recID), encoding: .utf8)) ?? ""
+        let fallbackText = Store.loadMeta(recID).segs.map(\.s).joined(separator: " ")
+        let transcript = storedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? fallbackText : storedText
+        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        let cfg = activeConfig
+        let contextLimit = max(500, min(1800, cfg.maxInputChars - 300))
+        let titleContext: String
+        if transcript.count <= contextLimit {
+            titleContext = transcript
+        } else {
+            let third = contextLimit / 3
+            let middleStart = max(0, (transcript.count - third) / 2)
+            let middle = String(transcript.dropFirst(middleStart).prefix(third))
+            titleContext = """
+            НАЧАЛО ЗАПИСИ:
+            \(transcript.prefix(third))
+
+            ФРАГМЕНТ ИЗ СЕРЕДИНЫ:
+            \(middle)
+
+            КОНЕЦ ЗАПИСИ:
+            \(transcript.suffix(third))
+            """
+        }
+
+        let titleConfig = AIExecutionConfig(
+            resolvedMode: cfg.resolvedMode,
+            contextSize: cfg.contextSize,
+            batchSize: cfg.batchSize,
+            maxTokens: 48,
+            threads: cfg.threads,
+            maxInputChars: min(cfg.maxInputChars, contextLimit + 300),
+            deviceRAMGB: cfg.deviceRAMGB,
+            isWeakDevice: cfg.isWeakDevice
+        )
+        let systemPrompt = """
+        Ты редактор, который придумывает точные названия аудиозаметок.
+        Определи главную тему по смыслу всего предоставленного материала, а не по первым словам.
+        Игнорируй приветствия, вступления, оговорки и случайные реплики.
+        Если тем несколько, выбери центральную тему, которой посвящена большая часть записи.
+        Не добавляй факты, которых нет в тексте.
+        Верни только один короткий заголовок на русском языке: обычно 2–7 слов.
+        Без кавычек, точки, пояснений, Markdown и слов «Заметка о».
+        """
+        let userPrompt = """
+        Придумай смысловое название для этой записи. Учитывай фрагменты из начала, середины и конца:
+
+        \(titleContext)
+        """
+        let localRunner = runner
+        let useGPU = self.useGPU && !cfg.isWeakDevice
+
+        do {
+            let rawTitle = try await Task.detached(priority: .utility) {
+                try localRunner.load(path: modelPath, gpu: useGPU)
+                return try localRunner.generate(
+                    system: systemPrompt,
+                    user: userPrompt,
+                    config: titleConfig,
+                    shouldStop: { false },
+                    onText: { _ in }
+                )
+            }.value
+
+            let cleanedTitle = Self.cleanGeneratedTitle(rawTitle)
+            guard !cleanedTitle.isEmpty,
+                  Store.loadMeta(recID).title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+            recorder.updateMeta(recID) { meta in
+                guard meta.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                meta.title = cleanedTitle
+            }
+        } catch {
+            // Keep the date-based fallback title if local generation is unavailable.
+        }
+    }
+
+    private static func cleanGeneratedTitle(_ raw: String) -> String {
+        var title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let firstLine = title.components(separatedBy: .newlines).first {
+            title = firstLine
+        }
+        title = title
+            .replacingOccurrences(of: #"^\s*#+\s*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'*")))
+        title = title.trimmingCharacters(in: CharacterSet(charactersIn: " .,:;!?—–-"))
+        let words = title.split(whereSeparator: { $0.isWhitespace })
+        if words.count > 8 {
+            title = words.prefix(8).joined(separator: " ")
+        }
+        if let first = title.first {
+            title = String(first).uppercased() + title.dropFirst()
+        }
+        return String(title.prefix(64))
     }
 
     func autoSummarizeIfReady(recID: String, recorder: Recorder) {
@@ -3874,7 +3977,7 @@ struct SettingsView: View {
                 Text("4").tag(4)
                 Text("6").tag(6)
             }
-            Toggle("Автоматические названия записей", isOn: $autoTitle)
+            Toggle("Нейросеть придумывает названия заметок", isOn: $autoTitle)
             Toggle("Метки времени в .txt файле", isOn: $tsInTxt)
         }
         .listRowBackground(Theme.surface)
