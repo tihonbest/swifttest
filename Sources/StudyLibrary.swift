@@ -346,7 +346,8 @@ struct StudyLibraryView: View {
                     item: item,
                     metadata: metadata(for: item),
                     relatedItems: relatedLinks(for: item),
-                    sourceItem: sourceLink(for: item)
+                    sourceItem: sourceLink(for: item),
+                    recordings: recordings
                 )) {
                     itemRow(item)
                 }
@@ -428,6 +429,7 @@ private struct StudyLibraryDetailView: View {
     let metadata: StudyLibraryMetadata
     let relatedItems: [StudyLibraryRelatedLink]
     let sourceItem: StudyLibraryRelatedLink?
+    let recordings: [Rec]
 
     var body: some View {
         ZStack {
@@ -452,6 +454,10 @@ private struct StudyLibraryDetailView: View {
                         .font(.caption)
                         .foregroundColor(Theme.muted)
 
+                    Text(item.date.formatted(date: .long, time: .shortened))
+                        .font(.caption2)
+                        .foregroundColor(Theme.muted)
+
                     Divider().overlay(Theme.line)
 
                     if let sourceItem = sourceItem {
@@ -464,7 +470,8 @@ private struct StudyLibraryDetailView: View {
                                 item: sourceItem.item,
                                 metadata: sourceItem.metadata,
                                 relatedItems: [],
-                                sourceItem: nil
+                                sourceItem: nil,
+                                recordings: recordings
                             )) {
                                 relatedRow(sourceItem)
                             }
@@ -483,7 +490,8 @@ private struct StudyLibraryDetailView: View {
                                     item: link.item,
                                     metadata: link.metadata,
                                     relatedItems: [],
-                                    sourceItem: nil
+                                    sourceItem: nil,
+                                    recordings: recordings
                                 )) {
                                     relatedRow(link)
                                 }
@@ -492,8 +500,33 @@ private struct StudyLibraryDetailView: View {
                         }
                     }
 
+                    if item.kind == "Запись" || item.kind == "Конспект" {
+                        NavigationLink(destination: StudyLabView(
+                            recordings: recordings,
+                            initialSourceID: item.id
+                        )) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "sparkles")
+                                    .foregroundColor(Theme.bg)
+                                Text("Изучить материал в StudyLab")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(Theme.bg)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .foregroundColor(Theme.bg.opacity(0.8))
+                            }
+                            .padding(14)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 13))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     if item.content.isEmpty {
-                        Text("Для этого материала пока нет распознанного текста.")
+                        Text(item.kind == "Запись"
+                             ? "Для этой записи пока нет расшифровки."
+                             : (item.kind == "Конспект"
+                                ? "На страницах пока нет распознанного текста."
+                                : "В этом материале пока нет текста."))
                             .foregroundColor(Theme.muted)
                     } else {
                         Text(.init(item.content))
