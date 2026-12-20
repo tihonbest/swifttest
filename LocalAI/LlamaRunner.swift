@@ -252,7 +252,7 @@ public final class LlamaRunner {
 
             // A small local model can occasionally enter a paragraph-level repetition loop.
             // Stop only when a substantial trailing block is duplicated verbatim.
-            if let duplicateStart = repeatedSuffixStart(in: out) {
+            if generated % 16 == 0, let duplicateStart = repeatedSuffixStart(in: out) {
                 out = (out as NSString).substring(to: duplicateStart)
                 break
             }
@@ -274,7 +274,7 @@ public final class LlamaRunner {
         let largestCandidate = min(700, value.length / 2)
         guard largestCandidate >= 120 else { return nil }
 
-        for length in stride(from: largestCandidate, through: 120, by: -1) {
+        for length in stride(from: largestCandidate, through: 120, by: -8) {
             let firstRange = NSRange(location: value.length - (length * 2), length: length)
             let secondRange = NSRange(location: value.length - length, length: length)
             let first = value.substring(with: firstRange)
