@@ -128,6 +128,7 @@ public final class LlamaRunner {
     private var model: OpaquePointer?
     private var loadedPath: String?
     private var loadedGPU = false
+    private let engineLock = NSRecursiveLock()
     private static var backendReady = false
 
     public init() {}
@@ -137,6 +138,8 @@ public final class LlamaRunner {
     }
 
     public func unload() {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         if let m = model {
             llama_model_free(m)
         }
@@ -145,6 +148,8 @@ public final class LlamaRunner {
     }
 
     public func load(path: String, gpu: Bool = false) throws {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         if model != nil && loadedPath == path && loadedGPU == gpu { return }
         unload()
         if !LlamaRunner.backendReady {
@@ -171,6 +176,8 @@ public final class LlamaRunner {
         shouldStop: @escaping () -> Bool,
         onText: @escaping (String) -> Void
     ) throws -> String {
+        engineLock.lock()
+        defer { engineLock.unlock() }
         guard let model = model else { throw LocalAIError.loadFailed }
         guard let vocab = llama_model_get_vocab(model) else { throw LocalAIError.loadFailed }
 
