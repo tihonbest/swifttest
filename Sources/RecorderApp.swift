@@ -3194,62 +3194,58 @@ struct DetailView: View {
     private func playerBar(_ item: Rec) -> some View {
         let active = r.playingID == id
         let isPlaying = active && !r.paused
+        let position = active ? r.playPos : 0
         let speedText = r.speed == 1 ? "1×" : (r.speed == 1.5 ? "1.5×" : "2×")
-        return VStack(spacing: 8) {
-            if active {
-                Slider(value: Binding(get: { r.playPos }, set: { r.seek(to: $0) }),
+        return VStack(spacing: 14) {
+            VStack(spacing: 6) {
+                Slider(value: Binding(get: { active ? r.playPos : 0 }, set: { r.seek(to: $0) }),
                        in: 0...Double(max(1, item.seconds)))
                     .tint(Theme.accent)
+                    .disabled(!active)
                 HStack {
-                    Text(Fmt.duration(Int(r.playPos)))
+                    Text(Fmt.duration(Int(position)))
                     Spacer()
                     Text(Fmt.duration(item.seconds))
                 }
-                .font(.caption.monospacedDigit())
+                .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundColor(Theme.muted)
             }
-            HStack(spacing: 28) {
-                Button {
-                    r.skip(-10)
-                } label: {
-                    Image(systemName: "gobackward.10").font(.title3)
+            HStack(spacing: 0) {
+                Button { r.skip(-10) } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "gobackward.10").font(.title3)
+                        Text("−10 сек").font(.caption2)
+                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                }.disabled(!active)
+                Button { r.playPause(id) } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title2.weight(.semibold)).foregroundColor(.white)
+                        .frame(width: 58, height: 58)
+                        .background(Circle().fill(Theme.accent))
+                        .shadow(color: Theme.accent.opacity(0.24), radius: 10, y: 4)
                 }
-                .disabled(!active)
-
-                Button {
-                    r.playPause(id)
-                } label: {
-                    ZStack {
-                        Circle().fill(Theme.accent).frame(width: 56, height: 56)
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .foregroundColor(.white)
-                    }
-                }
-
-                Button {
-                    r.skip(10)
-                } label: {
-                    Image(systemName: "goforward.10").font(.title3)
-                }
-                .disabled(!active)
-
-                Button {
-                    r.setSpeed(r.speed == 1 ? 1.5 : (r.speed == 1.5 ? 2 : 1))
-                } label: {
-                    Text(speedText)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 38)
-                }
+                .frame(maxWidth: .infinity)
+                Button { r.skip(10) } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "goforward.10").font(.title3)
+                        Text("+10 сек").font(.caption2)
+                    }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                }.disabled(!active)
+                Button { r.setSpeed(r.speed == 1 ? 1.5 : (r.speed == 1.5 ? 2 : 1)) } label: {
+                    Text(speedText).font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(Theme.accentSoft, in: Capsule())
+                }.frame(maxWidth: .infinity)
             }
             .foregroundColor(Theme.text)
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, 12)
-        .background(Theme.surface.ignoresSafeArea(edges: .bottom))
-        .overlay(Rectangle().fill(Theme.line).frame(height: 1), alignment: .top)
+        .padding(16)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
+        .shadow(color: .black.opacity(0.06), radius: 14, y: 5)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 
@@ -3374,19 +3370,30 @@ struct SettingsView: View {
         NavigationView {
             ZStack {
                 Background()
-                Form {
-                    localAISection
-                    modelSection
-                    transcribeSection
-                    recordSection
-                    appearanceSection
-                    notifySection
-                    privacySection
-                    storageSection
-                    statsSection
-                    otherSection
-                    onboardingSection
+                List {
+                    settingsLink("Искусственный интеллект", detail: "Модели, производительность и GPU", icon: "brain") {
+                        Form { localAISection; modelSection }
+                    }
+                    settingsLink("Расшифровка", detail: "Язык, точность и обработка речи", icon: "text.alignleft") {
+                        Form { transcribeSection }
+                    }
+                    settingsLink("Запись", detail: "Микрофон, поведение и сохранение", icon: "mic") {
+                        Form { recordSection }
+                    }
+                    settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
+                        Form { appearanceSection }
+                    }
+                    settingsLink("Уведомления", detail: "Оповещения и фоновые действия", icon: "bell") {
+                        Form { notifySection }
+                    }
+                    settingsLink("Хранилище и приватность", detail: "Файлы, резервные копии и данные", icon: "externaldrive") {
+                        Form { privacySection; storageSection; statsSection }
+                    }
+                    settingsLink("Дополнительно", detail: "Общие параметры и знакомство", icon: "slider.horizontal.3") {
+                        Form { otherSection; onboardingSection }
+                    }
                 }
+                .scrollContentBackground(.hidden)
             }
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
@@ -3395,9 +3402,7 @@ struct SettingsView: View {
                     Button("Готово") { presentation.wrappedValue.dismiss() }
                 }
             }
-            .sheet(item: $shareItem) { item in
-                ShareSheet(items: [item.url])
-            }
+            .sheet(item: $shareItem) { item in ShareSheet(items: [item.url]) }
             .alert("Удалить аудио?", isPresented: $confirmFree) {
                 Button("Удалить", role: .destructive) { _ = r.freeSpace() }
                 Button("Отмена", role: .cancel) {}
@@ -3405,6 +3410,23 @@ struct SettingsView: View {
                 Text("У всех расшифрованных записей останется только текст.")
             }
         }
+        .navigationViewStyle(DoubleColumnNavigationViewStyle())
+    }
+
+    private func settingsLink<Destination: View>(_ title: String, detail: String, icon: String,
+                                                  @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink(destination: destination().navigationTitle(title).navigationBarTitleDisplayMode(.inline)) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title3).foregroundColor(Theme.accent)
+                    .frame(width: 38, height: 38)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundColor(Theme.text)
+                    Text(detail).font(.caption).foregroundColor(Theme.muted)
+                }
+            }.padding(.vertical, 5)
+        }
+        .listRowBackground(Theme.surface)
     }
 
     private var onboardingSection: some View {
@@ -3433,7 +3455,7 @@ struct SettingsView: View {
                 if let e = llmStore.error {
                     Text(e).foregroundColor(.red)
                 }
-                Text("Для старых iPhone (2–3 ГБ ОЗУ) выбирайте Qwen 2.5 · 0.5B и режим «Лёгкий» или «Авто» — он работает на CPU без перегрузки памяти.")
+                Text("На устройствах с небольшим объёмом памяти выбирайте компактную модель и режим «Лёгкий» или «Авто».")
             }
         ) {
             Toggle("Включить локальный ИИ", isOn: $aiEnabled)
@@ -3448,7 +3470,7 @@ struct SettingsView: View {
                     aiHub.refreshConfig()
                 }
 
-                Toggle("Ускорение GPU (только для новых iPhone)", isOn: $aiUseGPU)
+                Toggle("Использовать GPU-ускорение", isOn: $aiUseGPU)
                 Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
 
                 ForEach(LLMModels.all) { m in
@@ -3473,7 +3495,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(m.title) · \(m.sizeMB) МБ")
                         .font(.subheadline.weight(.semibold))
-                    Text(tooHeavy ? "\(m.note) (На этом iPhone мало ОЗУ, возможен вылет)" : m.note)
+                    Text(tooHeavy ? "\(m.note) (На этом устройстве мало памяти, возможны сбои)" : m.note)
                         .font(.footnote)
                         .foregroundColor(tooHeavy ? .orange : .secondary)
                 }
