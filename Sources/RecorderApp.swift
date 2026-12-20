@@ -2120,7 +2120,7 @@ final class LocalAIHub: ObservableObject {
     @Published var activeConfig: AIExecutionConfig = AIExecutionConfig.resolve(preferred: .auto)
 
     private let runner = LlamaRunner()
-    private let stopFlag = StopFlag()
+    private var activeStopFlag: StopFlag?
     private var currentTask: Task<Void, Never>?
 
     init() {
@@ -2159,14 +2159,6 @@ final class LocalAIHub: ObservableObject {
         activeConfig = AIExecutionConfig.resolve(preferred: preferredMode)
     }
 
-    private func setStop(_ flag: Bool) {
-        stopFlag.set(flag)
-    }
-
-    private func shouldStop() -> Bool {
-        stopFlag.value
-    }
-
     func unloadModel() {
         stop()
         let r = runner
@@ -2176,7 +2168,8 @@ final class LocalAIHub: ObservableObject {
     }
 
     func stop() {
-        setStop(true)
+        activeStopFlag?.set(true)
+        activeStopFlag = nil
         currentTask?.cancel()
         currentTask = nil
         isGenerating = false
@@ -2227,17 +2220,19 @@ final class LocalAIHub: ObservableObject {
         let sysPrompt = preset.systemPrompt
         let usrPrompt = preset.makeUserPrompt(transcript: clean, question: question)
         let localRunner = runner
-        let flag = stopFlag
+        let flag = StopFlag()
+        activeStopFlag = flag
 
-        setStop(false)
         isGenerating = true
         activeRecID = recID
 
         currentTask = Task { [weak self] in
             defer {
                 Task { @MainActor in
-                    self?.isGenerating = false
-                    self?.activeRecID = nil
+                    guard let self, self.activeStopFlag === flag else { return }
+                    self.isGenerating = false
+                    self.activeRecID = nil
+                    self.activeStopFlag = nil
                 }
             }
 
@@ -2253,13 +2248,14 @@ final class LocalAIHub: ObservableObject {
                         },
                         onText: { chunk in
                             Task { @MainActor in
-                                self?.streamingText += chunk
+                                guard let self, self.activeStopFlag === flag else { return }
+                                self.streamingText += chunk
                             }
                         }
                     )
                 }.value
 
-                guard !Task.isCancelled, !(self?.shouldStop() ?? true), !finalResult.isEmpty else { return }
+                guard !Task.isCancelled, !flag.value, !finalResult.isEmpty else { return }
 
                 self?.streamingText = finalResult
                 recorder.updateMeta(recID) { m in
@@ -2278,7 +2274,7 @@ final class LocalAIHub: ObservableObject {
                     }
                 }
             } catch {
-                if !Task.isCancelled && !(self?.shouldStop() ?? true) {
+                if !Task.isCancelled && !flag.value {
                     self?.errorMessage = error.localizedDescription
                 }
             }
@@ -2318,17 +2314,19 @@ final class LocalAIHub: ObservableObject {
         let systemPrompt = "Ты учебный помощник. Работай только с предоставленным текстом, не выдумывай факты. Отвечай на русском языке, ясно и структурированно."
         let userPrompt = "Задание: \(instruction)\n\nМатериал конспекта:\n\(clean)"
         let localRunner = runner
-        let flag = stopFlag
+        let flag = StopFlag()
+        activeStopFlag = flag
 
-        setStop(false)
         isGenerating = true
         activeRecID = "notebook"
 
         currentTask = Task { [weak self] in
             defer {
                 Task { @MainActor in
-                    self?.isGenerating = false
-                    self?.activeRecID = nil
+                    guard let self, self.activeStopFlag === flag else { return }
+                    self.isGenerating = false
+                    self.activeRecID = nil
+                    self.activeStopFlag = nil
                 }
             }
 
@@ -2344,17 +2342,18 @@ final class LocalAIHub: ObservableObject {
                         },
                         onText: { chunk in
                             Task { @MainActor in
-                                self?.streamingText += chunk
+                                guard let self, self.activeStopFlag === flag else { return }
+                                self.streamingText += chunk
                             }
                         }
                     )
                 }.value
 
-                guard !Task.isCancelled, !(self?.shouldStop() ?? true), !result.isEmpty else { return }
+                guard !Task.isCancelled, !flag.value, !result.isEmpty else { return }
                 self?.streamingText = result
                 completion(result, nil)
             } catch {
-                if !Task.isCancelled && !(self?.shouldStop() ?? true) {
+                if !Task.isCancelled && !flag.value {
                     let message = error.localizedDescription
                     self?.errorMessage = message
                     completion(nil, message)
