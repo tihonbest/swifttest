@@ -1,5 +1,423 @@
 import SwiftUI
 
+
+// MARK: - Spaced repetition
+
+private struct StudyReviewCard: Identifiable {
+    let index: Int
+    let question: String
+    let answer: String
+    var id: String { "card-\(index)" }
+
+    func progressKey(for artifact: StudyLabArtifact) -> String {
+        "\(artifact.id.uuidString)::\(id)"
+    }
+}
+
+private enum StudyReviewParser {
+    static func parse(_ markdown: String) -> [StudyReviewCard] {
+        let lines = markdown.components(separatedBy: .newlines)
+        var blocks: [[String]] = []
+        var current: [String] = []
+
+        for line in lines {
+            if isCardHeading(line) {
+                if !current.isEmpty { blocks.append(current) }
+                current = []
+            }
+            current.append(line)
+        }
+        if !current.isEmpty { blocks.append(current) }
+
+        if !blocks.contains(where: { block in
+            block.contains { label(in: $0) != nil }
+        }) {
+            return []
+        }
+
+        return blocks.compactMap { block in
+            var questionLines: [String] = []
+            var answerLines: [String] = []
+            var activeField: String?
+
+            for line in block {
+                if let parsed = label(in: line) {
+                    activeField = parsed.field
+                    if !parsed.value.isEmpty {
+                        if parsed.field == "question" {
+                            questionLines.append(parsed.value)
+                        } else {
+                            answerLines.append(parsed.value)
+                        }
+                    }
+                } else if let field = activeField {
+                    if field == "question" {
+                        questionLines.append(line)
+                    } else {
+                        answerLines.append(line)
+                    }
+                }
+            }
+
+            let question = clean(questionLines.joined(separator: "\n"))
+            let answer = clean(answerLines.joined(separator: "\n"))
+            guard !question.isEmpty, !answer.isEmpty else { return nil }
+            return StudyReviewCard(
+                index: blocks.firstIndex(where: { $0 == block }) ?? 0,
+                question: question,
+                answer: answer
+            )
+        }
+    }
+
+    private static func isCardHeading(_ line: String) -> Bool {
+        let value = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard value.contains("карточка") else { return false }
+        return value.hasPrefix("#") || value.range(of: "^карточка\\s*\\d+", options: .regularExpression) != nil
+    }
+
+    private static func label(in line: String) -> (field: String, value: String)? {
+        let value = line
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        let lower = value.lowercased()
+        for (name, field) in [("вопрос:", "question"), ("ответ:", "answer")] {
+            if let range = lower.range(of: name), range.lowerBound == lower.startIndex {
+                let remainder = value[range.upperBound...]
+                    .trimmingCharacters(in: .whitespaces)
+                return (field, remainder)
+            }
+        }
+        return nil
+    }
+
+    private static func clean(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n\n\n", with: "\n\n")
+    }
+}
+
+private struct StudyReviewSchedule: Codable {
+    var dueAt: Date = .distantPast
+    var intervalDays: Int = 0
+    var repetitions: Int = 0
+    var easeFactor: Double = 2.5
+    var lapses: Int = 0
+    var totalReviews: Int = 0
+    var lastReviewedAt: Date?
+}
+
+private enum StudyReviewRating {
+    case again
+    case hard
+    case good
+    case easy
+}
+
+@MainActor
+private final class StudyReviewProgressStore: ObservableObject {
+    static let shared = StudyReviewProgressStore()
+
+    @Published private var schedules: [String: StudyReviewSchedule] = [:]
+
+    private var storageURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let folder = base.appendingPathComponent("StudyLab", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("review-progress.json")
+    }
+
+    private init() { reload() }
+
+    func schedule(for key: String) -> StudyReviewSchedule {
+        schedules[key] ?? StudyReviewSchedule()
+    }
+
+    func review(_ key: String, rating: StudyReviewRating, now: Date = Date()) {
+        var item = schedule(for: key)
+
+        switch rating {
+        case .again:
+            item.intervalDays = 1
+            item.repetitions = 0
+            item.easeFactor = max(1.3, item.easeFactor - 0.2)
+            item.lapses += 1
+        case .hard:
+            if item.repetitions == 0 {
+                item.intervalDays = 1
+            } else {
+                item.intervalDays = max(1, Int((Double(max(1, item.intervalDays)) * 1.2).rounded()))
+            }
+            item.easeFactor = max(1.3, item.easeFactor - 0.15)
+            item.repetitions += 1
+        case .good:
+            if item.repetitions == 0 {
+                item.intervalDays = 1
+            } else if item.repetitions == 1 {
+                item.intervalDays = 6
+            } else {
+                item.intervalDays = max(1, Int((Double(item.intervalDays) * item.easeFactor).rounded()))
+            }
+            item.repetitions += 1
+        case .easy:
+            if item.repetitions == 0 {
+                item.intervalDays = 4
+            } else if item.repetitions == 1 {
+                item.intervalDays = 7
+            } else {
+                item.intervalDays = max(1, Int((Double(item.intervalDays) * item.easeFactor * 1.3).rounded()))
+            }
+            item.easeFactor += 0.15
+            item.repetitions += 1
+        }
+
+        item.totalReviews += 1
+        item.lastReviewedAt = now
+        item.dueAt = Calendar.current.date(byAdding: .day, value: max(1, item.intervalDays), to: now)
+            ?? now.addingTimeInterval(Double(max(1, item.intervalDays)) * 86_400)
+        schedules[key] = item
+        persist()
+    }
+
+    private func reload() {
+        guard let data = try? Data(contentsOf: storageURL),
+              let decoded = try? JSONDecoder().decode([String: StudyReviewSchedule].self, from: data) else {
+            schedules = [:]
+            return
+        }
+        schedules = decoded
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(schedules) else { return }
+        try? data.write(to: storageURL, options: .atomic)
+    }
+}
+
+private struct StudyReviewSessionView: View {
+    let artifact: StudyLabArtifact
+
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var progress = StudyReviewProgressStore.shared
+    @State private var sessionCards: [StudyReviewCard] = []
+    @State private var currentIndex = 0
+    @State private var isAnswerVisible = false
+    @State private var didFinish = false
+    @State private var didPrepare = false
+
+    private var currentCard: StudyReviewCard? {
+        guard sessionCards.indices.contains(currentIndex) else { return nil }
+        return sessionCards[currentIndex]
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if didFinish {
+                            completionView
+                        } else if sessionCards.isEmpty && didPrepare {
+                            emptyReviewView
+                        } else if let card = currentCard {
+                            sessionHeader
+                            flashcard(card)
+                            if isAnswerVisible {
+                                ratingControls(for: card)
+                            } else {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        isAnswerVisible = true
+                                    }
+                                } label: {
+                                    Text("Показать ответ")
+                                        .font(.headline)
+                                        .foregroundColor(Theme.bg)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(15)
+                                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(18)
+                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Повторение")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+            .onAppear(perform: prepareSession)
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .tint(Theme.accent)
+    }
+
+    private var sessionHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(artifact.title)
+                .font(Theme.serif(23, .bold))
+                .foregroundColor(Theme.text)
+            Text("Карточка \(currentIndex + 1) из \(sessionCards.count)")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.muted)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.line)
+                    Capsule().fill(Theme.accent)
+                        .frame(width: proxy.size.width * CGFloat(currentIndex + 1) / CGFloat(max(1, sessionCards.count)))
+                }
+            }
+            .frame(height: 5)
+        }
+    }
+
+    private func flashcard(_ card: StudyReviewCard) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Text(isAnswerVisible ? "ОТВЕТ" : "ВОПРОС")
+                    .font(.caption.weight(.bold))
+                    .tracking(1)
+                    .foregroundColor(Theme.accent)
+                Spacer()
+                Image(systemName: isAnswerVisible ? "checkmark.seal" : "rectangle.on.rectangle")
+                    .foregroundColor(Theme.muted)
+            }
+            Text(isAnswerVisible ? card.answer : card.question)
+                .font(Theme.serif(22, .medium))
+                .foregroundColor(Theme.text)
+                .frame(maxWidth: .infinity, minHeight: 210, alignment: .leading)
+                .textSelection(.enabled)
+            if !isAnswerVisible {
+                Text("Попробуй ответить самостоятельно, прежде чем открывать ответ.")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.line, lineWidth: 0.8))
+    }
+
+    private func ratingControls(for card: StudyReviewCard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Насколько хорошо вспомнил?")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(Theme.text)
+            ratingButton("Снова", detail: "Не вспомнил", color: .red, rating: .again, card: card)
+            ratingButton("Трудно", detail: "Вспомнил с усилием", color: .orange, rating: .hard, card: card)
+            ratingButton("Хорошо", detail: "Вспомнил правильно", color: Theme.accent, rating: .good, card: card)
+            ratingButton("Легко", detail: "Ответил без труда", color: .green, rating: .easy, card: card)
+        }
+    }
+
+    private func ratingButton(_ title: String, detail: String, color: Color,
+                              rating: StudyReviewRating, card: StudyReviewCard) -> some View {
+        Button {
+            progress.review(card.progressKey(for: artifact), rating: rating)
+            if currentIndex + 1 < sessionCards.count {
+                currentIndex += 1
+                isAnswerVisible = false
+            } else {
+                didFinish = true
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(detail).font(.caption).opacity(0.75)
+                }
+                Spacer()
+                Text(nextInterval(for: card, rating: rating))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundColor(Theme.text)
+            .padding(13)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.45), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func nextInterval(for card: StudyReviewCard, rating: StudyReviewRating) -> String {
+        let old = progress.schedule(for: card.progressKey(for: artifact))
+        let days: Int
+        switch rating {
+        case .again: days = 1
+        case .hard: days = old.repetitions == 0 ? 1 : max(1, Int((Double(max(1, old.intervalDays)) * 1.2).rounded()))
+        case .good: days = old.repetitions == 0 ? 1 : (old.repetitions == 1 ? 6 : max(1, Int((Double(old.intervalDays) * old.easeFactor).rounded())))
+        case .easy: days = old.repetitions == 0 ? 4 : (old.repetitions == 1 ? 7 : max(1, Int((Double(old.intervalDays) * old.easeFactor * 1.3).rounded())))
+        }
+        return days == 1 ? "1 день" : "\(days) дн."
+    }
+
+    private var completionView: some View {
+        VStack(spacing: 13) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 48))
+                .foregroundColor(Theme.accent)
+            Text("Повторение завершено")
+                .font(Theme.serif(25, .bold))
+                .foregroundColor(Theme.text)
+            Text("Сегодня повторено карточек: \(sessionCards.count)")
+                .font(.subheadline)
+                .foregroundColor(Theme.muted)
+            Text("Следующие интервалы сохранены автоматически.")
+                .font(.caption)
+                .foregroundColor(Theme.muted)
+            Button("Готово") { dismiss() }
+                .font(.headline)
+                .foregroundColor(Theme.bg)
+                .frame(maxWidth: .infinity)
+                .padding(14)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 55)
+    }
+
+    private var emptyReviewView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "calendar.badge.check")
+                .font(.system(size: 42))
+                .foregroundColor(Theme.accent)
+            Text("На сегодня всё")
+                .font(Theme.serif(24, .bold))
+                .foregroundColor(Theme.text)
+            Text("Карточки уже повторены. Следующий сеанс появится, когда наступит срок повторения.")
+                .font(.subheadline)
+                .foregroundColor(Theme.muted)
+                .multilineTextAlignment(.center)
+            Button("Закрыть") { dismiss() }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 55)
+    }
+
+    private func prepareSession() {
+        guard !didPrepare else { return }
+        let parsed = StudyReviewParser.parse(artifact.markdown)
+        let now = Date()
+        sessionCards = parsed.filter {
+            progress.schedule(for: $0.progressKey(for: artifact)).dueAt <= now
+        }
+        didPrepare = true
+    }
+}
+
 // MARK: - Study Lab saved materials
 
 struct StudyLabArtifact: Codable, Identifiable {
@@ -80,6 +498,7 @@ struct StudyLabView: View {
     @State private var generatedSourceID: String?
     @State private var errorText: String?
     @State private var savedItemToDelete: StudyLabArtifact?
+    @State private var reviewArtifact: StudyLabArtifact?
 
     private var sources: [StudyLabSource] {
         let recordingSources = recordings.compactMap { record -> StudyLabSource? in
@@ -196,6 +615,9 @@ struct StudyLabView: View {
             Button("Отмена", role: .cancel) { savedItemToDelete = nil }
         } message: {
             Text("Материал будет удалён из библиотеки лаборатории.")
+        }
+        .sheet(item: $reviewArtifact) { artifact in
+            StudyReviewSessionView(artifact: artifact)
         }
         .tint(Theme.accent)
     }
@@ -369,6 +791,16 @@ struct StudyLabView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
 
+                if selectedKind == "cards" && !StudyReviewParser.parse(generatedMarkdown).isEmpty {
+                    Button {
+                        beginReview()
+                    } label: {
+                        Label("Повторить", systemImage: "rectangle.on.rectangle")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.accent)
+                }
+
                 Spacer()
                 Button {
                     generate()
@@ -441,6 +873,24 @@ struct StudyLabView: View {
         case "quiz": return "checkmark.seal"
         default: return "text.alignleft"
         }
+    }
+
+    private func beginReview() {
+        guard !StudyReviewParser.parse(generatedMarkdown).isEmpty else {
+            errorText = "Не удалось распознать карточки. Попробуй создать их заново."
+            return
+        }
+        let fallbackSource = selectedSource?.title ?? "Учебный материал"
+        let title = generatedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artifact = StudyLabArtifact(
+            title: title.isEmpty ? "\(fallbackSource) · Карточки" : title,
+            sourceTitle: generatedSourceTitle.isEmpty ? fallbackSource : generatedSourceTitle,
+            kind: "cards",
+            markdown: generatedMarkdown,
+            sourceID: generatedSourceID
+        )
+        saved.save(artifact)
+        reviewArtifact = artifact
     }
 
     private func generate() {
