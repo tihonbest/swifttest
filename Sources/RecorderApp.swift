@@ -2235,7 +2235,10 @@ final class LocalAIHub: ObservableObject {
             threads: cfg.threads,
             maxInputChars: min(cfg.maxInputChars, contextLimit + 300),
             deviceRAMGB: cfg.deviceRAMGB,
-            isWeakDevice: cfg.isWeakDevice
+            isWeakDevice: cfg.isWeakDevice,
+            temperature: cfg.temperature,
+            topP: cfg.topP,
+            repetitionPenalty: cfg.repetitionPenalty
         )
         let systemPrompt = """
         Ты редактор, который придумывает точные названия аудиозаметок.
@@ -3942,6 +3945,10 @@ struct SettingsView: View {
     @AppStorage("aiPerfMode") private var aiPerfMode = "auto"
     @AppStorage("aiUseGPU") private var aiUseGPU = false
     @AppStorage("autoAISummary") private var autoAISummary = false
+    @AppStorage("aiResponseLength") private var aiResponseLength = 1
+    @AppStorage("aiTemperature") private var aiTemperature = 0.7
+    @AppStorage("aiTopP") private var aiTopP = 0.8
+    @AppStorage("aiRepetitionPenalty") private var aiRepetitionPenalty = 1.05
 
     @AppStorage("lang") private var lang = "ru"
     @AppStorage("auto") private var auto = true
@@ -4148,6 +4155,61 @@ struct SettingsView: View {
 
                 Toggle("Использовать GPU-ускорение", isOn: $aiUseGPU)
                 Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
+
+                Section(header: Text("Контекст чата"), footer: Text("Больше сообщений помогает сохранять ход длинного разговора, но занимает больше окна контекста модели.")) {
+                    Picker("Учитывать последних сообщений", selection: $aiChatHistoryCount) {
+                        Text("4 сообщения").tag(4)
+                        Text("6 сообщений").tag(6)
+                        Text("10 сообщений").tag(10)
+                        Text("14 сообщений").tag(14)
+                        Text("18 сообщений").tag(18)
+                    }
+                }
+
+                Section(header: Text("Поведение ответов"), footer: Text("Длина и параметры генерации применяются к новым запросам. Слишком высокие значения могут замедлить ответ и увеличить расход памяти.")) {
+                    Picker("Длина ответа", selection: $aiResponseLength) {
+                        Text("Короткий").tag(0)
+                        Text("Обычный").tag(1)
+                        Text("Развёрнутый").tag(2)
+                    }
+                    .onChange(of: aiResponseLength) { _ in aiHub.refreshConfig() }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Креативность")
+                            Spacer()
+                            Text(String(format: "%.2f", aiTemperature)).foregroundColor(.secondary).monospacedDigit()
+                        }
+                        Slider(value: $aiTemperature, in: 0.2...1.2, step: 0.05)
+                            .onChange(of: aiTemperature) { _ in aiHub.refreshConfig() }
+                        Text("Ниже — более предсказуемые формулировки; выше — больше вариативности.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Разнообразие формулировок")
+                            Spacer()
+                            Text(String(format: "%.2f", aiTopP)).foregroundColor(.secondary).monospacedDigit()
+                        }
+                        Slider(value: $aiTopP, in: 0.5...0.98, step: 0.02)
+                            .onChange(of: aiTopP) { _ in aiHub.refreshConfig() }
+                        Text("Управляет набором вариантов, из которых модель выбирает продолжение.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Защита от повторов")
+                            Spacer()
+                            Text(String(format: "%.2f", aiRepetitionPenalty)).foregroundColor(.secondary).monospacedDigit()
+                        }
+                        Slider(value: $aiRepetitionPenalty, in: 1.0...1.3, step: 0.01)
+                            .onChange(of: aiRepetitionPenalty) { _ in aiHub.refreshConfig() }
+                        Text("Повышение значения помогает уменьшить повторы, но слишком высокое может сделать текст неестественным.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                }
 
                 ForEach(LLMModels.all) { m in
                     llmModelRow(m)
