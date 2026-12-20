@@ -2649,10 +2649,6 @@ struct RecorderView: View {
             ZStack(alignment: .bottom) {
                 Background()
                 List {
-                    aiQuickBanner
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
                     if !r.phrase.isEmpty {
                         phraseBlock
                             .listRowBackground(Color.clear)
@@ -2778,59 +2774,6 @@ struct RecorderView: View {
         } message: {
             Text("Аудио и текст будут удалены насовсем.")
         }
-    }
-
-    private var aiQuickBanner: some View {
-        Button {
-            showSettings = true
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: aiHub.isAIEnabled ? "sparkles" : "cpu")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Theme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Theme.accentSoft))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if !aiHub.isAIEnabled {
-                        Text("Локальный ИИ отключён")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Theme.text)
-                        Text("Нажмите, чтобы включить или выбрать режим")
-                            .font(.caption)
-                            .foregroundColor(Theme.muted)
-                    } else if let mid = aiHub.resolvedModelID {
-                        Text("ИИ готов · \(LLMModels.info(mid).title)")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Theme.text)
-                        Text("Режим: \(aiHub.activeConfig.resolvedMode.title) · ОЗУ \(String(format: "%.1f", aiHub.activeConfig.deviceRAMGB)) ГБ")
-                            .font(.caption)
-                            .foregroundColor(Theme.muted)
-                    } else {
-                        Text("Подключите локальный ИИ (Qwen 2.5)")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Theme.text)
-                        Text("Скачайте лёгкую модель 398 МБ в Настройках — работает офлайн")
-                            .font(.caption)
-                            .foregroundColor(Theme.muted)
-                    }
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Theme.muted)
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Theme.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Theme.line, lineWidth: 0.8)
-                    )
-            )
-        }
-        .buttonStyle(SoftPressStyle())
     }
 
     private var recordButton: some View {
