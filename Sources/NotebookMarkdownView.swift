@@ -131,7 +131,7 @@ private enum NotebookMarkdownParser {
                 add(.table(table)); continue
             }
 
-            if let match = line.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+            if line.range(of: #"^#{1,6}\s+"#, options: .regularExpression) != nil {
                 let count = line.prefix(while: { $0 == "#" }).count
                 add(.heading(String(line.dropFirst(count)).trimmingCharacters(in: .whitespaces), min(count, 3)))
                 index += 1; continue
