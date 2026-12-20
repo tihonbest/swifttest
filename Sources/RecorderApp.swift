@@ -3949,6 +3949,7 @@ struct SettingsView: View {
     @AppStorage("aiTemperature") private var aiTemperature = 0.7
     @AppStorage("aiTopP") private var aiTopP = 0.8
     @AppStorage("aiRepetitionPenalty") private var aiRepetitionPenalty = 1.05
+    @AppStorage("aiChatHistoryCount") private var aiChatHistoryCount = 10
 
     @AppStorage("lang") private var lang = "ru"
     @AppStorage("auto") private var auto = true
@@ -4132,31 +4133,45 @@ struct SettingsView: View {
     // Локальный ИИ (Qwen 2.5)
 
     private var localAISection: some View {
-        Section(
-            header: Text("Локальный ИИ (резюме и задачи)"),
-            footer: VStack(alignment: .leading, spacing: 4) {
-                if let e = llmStore.error {
-                    Text(e).foregroundColor(.red)
+        Group {
+            Section(
+                header: Text("Локальный ИИ"),
+                footer: VStack(alignment: .leading, spacing: 4) {
+                    if let e = llmStore.error {
+                        Text(e).foregroundColor(.red)
+                    }
+                    Text("Модель работает на устройстве. На устройствах с небольшим объёмом памяти выбирайте компактную модель и режим «Лёгкий» или «Авто».")
                 }
-                Text("На устройствах с небольшим объёмом памяти выбирайте компактную модель и режим «Лёгкий» или «Авто».")
+            ) {
+                Toggle("Включить локальный ИИ", isOn: $aiEnabled)
+
+                if aiEnabled {
+                    Picker("Режим работы", selection: $aiPerfMode) {
+                        ForEach(AIPerformanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                    .onChange(of: aiPerfMode) { _ in aiHub.refreshConfig() }
+
+                    Toggle("Использовать GPU-ускорение", isOn: $aiUseGPU)
+                    Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
+
+                    ForEach(LLMModels.all) { m in
+                        llmModelRow(m)
+                    }
+
+                    Button("Выгрузить модель ИИ из памяти") {
+                        aiHub.unloadModel()
+                    }
+                    .foregroundColor(Theme.accent)
+                }
             }
-        ) {
-            Toggle("Включить локальный ИИ", isOn: $aiEnabled)
 
             if aiEnabled {
-                Picker("Режим работы", selection: $aiPerfMode) {
-                    ForEach(AIPerformanceMode.allCases) { mode in
-                        Text(mode.title).tag(mode.rawValue)
-                    }
-                }
-                .onChange(of: aiPerfMode) { _ in
-                    aiHub.refreshConfig()
-                }
-
-                Toggle("Использовать GPU-ускорение", isOn: $aiUseGPU)
-                Toggle("Автоматически делать резюме после расшифровки", isOn: $autoAISummary)
-
-                Section(header: Text("Контекст чата"), footer: Text("Больше сообщений помогает сохранять ход длинного разговора, но занимает больше окна контекста модели.")) {
+                Section(
+                    header: Text("Контекст чата"),
+                    footer: Text("Больше сообщений помогает сохранять ход длинного разговора, но занимает больше окна контекста модели. На лёгком режиме лучше использовать небольшое значение.")
+                ) {
                     Picker("Учитывать последних сообщений", selection: $aiChatHistoryCount) {
                         Text("4 сообщения").tag(4)
                         Text("6 сообщений").tag(6)
@@ -4166,7 +4181,10 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(header: Text("Поведение ответов"), footer: Text("Длина и параметры генерации применяются к новым запросам. Слишком высокие значения могут замедлить ответ и увеличить расход памяти.")) {
+                Section(
+                    header: Text("Поведение ответов"),
+                    footer: Text("Параметры применяются к новым запросам. Длинные ответы и высокая креативность могут увеличить время генерации.")
+                ) {
                     Picker("Длина ответа", selection: $aiResponseLength) {
                         Text("Короткий").tag(0)
                         Text("Обычный").tag(1)
@@ -4206,19 +4224,10 @@ struct SettingsView: View {
                         }
                         Slider(value: $aiRepetitionPenalty, in: 1.0...1.3, step: 0.01)
                             .onChange(of: aiRepetitionPenalty) { _ in aiHub.refreshConfig() }
-                        Text("Повышение значения помогает уменьшить повторы, но слишком высокое может сделать текст неестественным.")
+                        Text("Помогает уменьшить повторения. Слишком высокое значение может сделать текст неестественным.")
                             .font(.caption).foregroundColor(.secondary)
                     }
                 }
-
-                ForEach(LLMModels.all) { m in
-                    llmModelRow(m)
-                }
-
-                Button("Выгрузить модель ИИ из памяти") {
-                    aiHub.unloadModel()
-                }
-                .foregroundColor(Theme.accent)
             }
         }
         .listRowBackground(Theme.surface)
