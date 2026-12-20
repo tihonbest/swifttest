@@ -5,6 +5,17 @@ import UserNotifications
 import LocalAuthentication
 import WhisperBridge
 
+private struct CompatibleScrollContentBackground: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Приложение (версия 1.0 + Local AI)
 
 @main
@@ -3460,7 +3471,7 @@ struct SettingsView: View {
                         Form { otherSection; onboardingSection }
                     }
                 }
-                .scrollContentBackground(.hidden)
+                .modifier(CompatibleScrollContentBackground())
             }
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
