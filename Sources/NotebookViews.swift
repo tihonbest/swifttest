@@ -348,10 +348,14 @@ struct NotebookEditorView: View {
     let notebookID: UUID
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
+    @ObservedObject private var aiHub = LocalAIHub.shared
     @State private var selectedPageID: UUID?
     @State private var drawing = PKDrawing()
     @State private var title = ""
     @State private var showAssistantInfo = false
+    @State private var assistantTask = "summary"
+    @State private var assistantResult = ""
+    @State private var assistantError: String?
     @State private var paperStyle = "ruled"
     @State private var recognitionMode = "auto"
     @State private var recognizedText = ""
@@ -481,10 +485,78 @@ struct NotebookEditorView: View {
                 selectPage(notebook.pages.first?.id)
             }
         }
-        .alert("ИИ-помощник", isPresented: $showAssistantInfo) {
-            Button("Понятно", role: .cancel) {}
-        } message: {
-            Text("Панель ИИ-помощника появится в следующем этапе и будет подключена к локальной модели. Рукописные заметки уже можно создавать и сохранять.")
+        .sheet(isPresented: $showAssistantInfo) {
+            NavigationView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Picker("Задача", selection: $assistantTask) {
+                        Text("Краткий конспект").tag("summary")
+                        Text("Объяснить проще").tag("explain")
+                        Text("Ключевые понятия").tag("concepts")
+                        Text("Карточки для повторения").tag("cards")
+                        Text("Вопросы для проверки").tag("questions")
+                    }
+                    .pickerStyle(.menu)
+
+                    if recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Сначала распознай рукопись на текущей странице — затем ИИ сможет работать с её текстом.")
+                            .font(.subheadline)
+                            .foregroundColor(Theme.muted)
+                    } else {
+                        Text("ИИ обработает распознанный текст текущей страницы. Модель работает локально на устройстве.")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                    }
+
+                    if aiHub.isGenerating {
+                        ProgressView("ИИ готовит результат…")
+                            .tint(Theme.accent)
+                    }
+
+                    TextEditor(text: $assistantResult)
+                        .font(.body)
+                        .padding(8)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+
+                    if let assistantError = assistantError {
+                        Text(assistantError)
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button {
+                            runNotebookAssistant()
+                        } label: {
+                            Label("Создать", systemImage: "sparkles")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .disabled(aiHub.isGenerating || recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Button {
+                            UIPasteboard.general.string = assistantResult
+                        } label: {
+                            Label("Копировать", systemImage: "doc.on.doc")
+                        }
+                        .disabled(assistantResult.isEmpty)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding()
+                .navigationTitle("ИИ-помощник")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Готово") {
+                            if aiHub.isGenerating { aiHub.stop() }
+                            showAssistantInfo = false
+                        }
+                    }
+                }
+                .onChange(of: aiHub.streamingText) { value in
+                    assistantResult = value
+                }
+            }
         }
         .sheet(isPresented: $showRecognizedText) {
             NavigationView {
@@ -588,6 +660,30 @@ struct NotebookEditorView: View {
                     exportError = "Не удалось распознать рукопись: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    private func runNotebookAssistant() {
+        assistantError = nil
+        assistantResult = ""
+
+        let instruction: String
+        switch assistantTask {
+        case "explain":
+            instruction = "Объясни материал простыми словами, сохранив важные термины и смысл."
+        case "concepts":
+            instruction = "Выдели ключевые понятия и дай каждому короткое точное определение."
+        case "cards":
+            instruction = "Создай карточки для повторения в формате «Вопрос — Ответ», от простых к сложным."
+        case "questions":
+            instruction = "Составь 8 вопросов для самопроверки по материалу, а в конце приведи ответы отдельным блоком."
+        default:
+            instruction = "Составь структурированный краткий конспект с заголовками и ключевыми тезисами."
+        }
+
+        aiHub.runNotebookTask(input: recognizedText, instruction: instruction) { result, error in
+            if let result = result { assistantResult = result }
+            if let error = error { assistantError = error }
         }
     }
 
