@@ -24,7 +24,7 @@ public enum LocalAIError: LocalizedError {
         case .tokenizeFailed:
             return "Ошибка подготовки текста для модели."
         case .promptTooLong(let tokens, let maxAllowed):
-            return "Текст слишком большой (\(tokens) токенов, лимит \(maxAllowed)). Будет обработан сокращённый фрагмент."
+            return "Запрос слишком большой: после безопасного сокращения осталось \(tokens) токенов при лимите \(maxAllowed). Сократи историю или раздели запрос на части."
         case .emptyInput:
             return "Нет текста для обработки."
         }
