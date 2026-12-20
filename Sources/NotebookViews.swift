@@ -150,9 +150,13 @@ final class NotebookStore: ObservableObject {
 
     func save(_ drawing: PKDrawing, notebookID: UUID, pageID: UUID) {
         do {
+            // Selecting another page also updates the SwiftUI binding. Avoid treating
+            // that initial load as a real edit or clearing its saved OCR text.
+            guard self.drawing(notebookID: notebookID, pageID: pageID) != drawing else { return }
+
             let data = drawing.dataRepresentation()
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
-            // Any drawing change invalidates the previous OCR result for this page.
+            // A genuine drawing edit invalidates the previous OCR result.
             update(notebookID) { notebook in
                 guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
                 notebook.pages[index].recognizedText = ""
