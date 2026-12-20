@@ -98,6 +98,7 @@ final class AIChatStore: ObservableObject {
 // MARK: - Chat list
 
 struct AIChatListView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = AIChatStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
     @State private var path: [UUID] = []
@@ -178,8 +179,7 @@ struct AIChatListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Готово") { /* The containing sheet handles dismissal. */ }
-                        .hidden()
+                    Button("Готово") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: openNewChat) {
