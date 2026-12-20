@@ -2229,7 +2229,6 @@ final class LocalAIHub: ObservableObject {
             return
         }
 
-        let modelMeta = LLMModels.info(modelID)
         let cfg = activeConfig
         let allowGPU = useGPU && !cfg.isWeakDevice
         let systemPrompt = "Ты учебный помощник. Работай только с предоставленным текстом, не выдумывай факты. Отвечай на русском языке, ясно и структурированно."
