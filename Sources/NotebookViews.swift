@@ -426,6 +426,12 @@ private struct PencilCanvas: UIViewRepresentable {
         view.minimumZoomScale = 1
         view.maximumZoomScale = 1
         view.drawing = drawing
+
+        let picker = PKToolPicker()
+        picker.addObserver(view)
+        picker.setVisible(true, forFirstResponder: view)
+        context.coordinator.toolPicker = picker
+        view.becomeFirstResponder()
         return view
     }
 
@@ -435,6 +441,7 @@ private struct PencilCanvas: UIViewRepresentable {
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         var parent: PencilCanvas
+        var toolPicker: PKToolPicker?
         init(_ parent: PencilCanvas) { self.parent = parent }
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             parent.drawing = canvasView.drawing
