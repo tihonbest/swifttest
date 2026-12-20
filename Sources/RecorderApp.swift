@@ -2796,6 +2796,33 @@ private struct WelcomeWorkspaceView: View {
         todayRecords.filter { $0.hasAudio && !$0.done }.count
     }
 
+    private var extractedTasks: [String] {
+        var collected: [String] = []
+        for record in todayRecords {
+            for artifact in record.meta.aiArtifacts where artifact.kind == AITaskPreset.tasks.rawValue {
+                for rawLine in artifact.result.components(separatedBy: .newlines) {
+                    var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !line.isEmpty else { continue }
+                    if line.hasPrefix("- ") || line.hasPrefix("• ") || line.hasPrefix("* ") {
+                        line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    } else if let range = line.range(of: #"^\\d+[\\.)]\\s+"#, options: .regularExpression) {
+                        line.removeSubrange(range)
+                    } else {
+                        continue
+                    }
+                    let lower = line.lowercased()
+                    guard line.count > 3,
+                          !lower.hasPrefix("возможные задачи"),
+                          !lower.hasPrefix("задачи не найдены"),
+                          !collected.contains(line) else { continue }
+                    collected.append(line)
+                    if collected.count == 5 { return collected }
+                }
+            }
+        }
+        return collected
+    }
+
     private var latestAssistantThought: String? {
         for chat in chatStore.chats.sorted(by: { $0.updatedAt > $1.updatedAt }) {
             if let message = chat.messages.last(where: { $0.role == .assistant }) {
@@ -2868,6 +2895,37 @@ private struct WelcomeWorkspaceView: View {
                         HStack(spacing: 12) {
                             dayMetric(value: "\(todayRecords.count)", title: "Записей", symbol: "waveform")
                             dayMetric(value: "\(pendingTranscriptions)", title: "Ждут текста", symbol: "text.magnifyingglass")
+                        }
+
+                        if !extractedTasks.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label("Задачи из записей", systemImage: "checklist")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(Theme.text)
+                                    Spacer()
+                                    Text("\(extractedTasks.count)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(Theme.accent)
+                                }
+                                ForEach(Array(extractedTasks.enumerated()), id: \\.offset) { _, task in
+                                    HStack(alignment: .top, spacing: 9) {
+                                        Image(systemName: "circle")
+                                            .font(.system(size: 8, weight: .medium))
+                                            .foregroundColor(Theme.accent)
+                                            .padding(.top, 5)
+                                        Text(task)
+                                            .font(Theme.serif(14))
+                                            .foregroundColor(Theme.text)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .lineLimit(3)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
                         }
 
                         if let latest = todayRecords.first {
