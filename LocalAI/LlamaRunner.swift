@@ -169,6 +169,29 @@ public final class LlamaRunner {
         loadedGPU = gpu
     }
 
+    /// Loads the requested model and generates a response as one atomic engine operation.
+    /// The recursive lock prevents another task from replacing or unloading the model mid-generation.
+    public func generate(
+        path: String,
+        gpu: Bool,
+        system: String,
+        user: String,
+        config: AIExecutionConfig,
+        shouldStop: @escaping () -> Bool,
+        onText: @escaping (String) -> Void
+    ) throws -> String {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        try load(path: path, gpu: gpu)
+        return try generate(
+            system: system,
+            user: user,
+            config: config,
+            shouldStop: shouldStop,
+            onText: onText
+        )
+    }
+
     public func generate(
         system: String,
         user: String,
