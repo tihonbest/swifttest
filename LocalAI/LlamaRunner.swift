@@ -67,16 +67,16 @@ public struct AIExecutionConfig: Equatable, Sendable {
     public let maxInputChars: Int
     public let deviceRAMGB: Double
     public let isWeakDevice: Bool
-    public let temperature: Double = 0.7
-    public let topP: Double = 0.8
-    public let repetitionPenalty: Double = 1.05
+    public let temperature: Double
+    public let topP: Double
+    public let repetitionPenalty: Double
 
     public static func resolve(preferred: AIPerformanceMode) -> AIExecutionConfig {
         let ramGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
         let temperature = min(1.2, max(0.2, UserDefaults.standard.object(forKey: "aiTemperature") as? Double ?? 0.7))
         let topP = min(0.98, max(0.5, UserDefaults.standard.object(forKey: "aiTopP") as? Double ?? 0.8))
         let repetitionPenalty = min(1.3, max(1.0, UserDefaults.standard.object(forKey: "aiRepetitionPenalty") as? Double ?? 1.05))
-        let responseLength = min(2, max(0, UserDefaults.standard.integer(forKey: "aiResponseLength")))
+        let responseLength = min(2, max(0, UserDefaults.standard.object(forKey: "aiResponseLength") as? Int ?? 1))
         let responseMultiplier = [0.72, 1.0, 1.25][responseLength]
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let isWeak = ramGB < 3.6 || cores <= 4
