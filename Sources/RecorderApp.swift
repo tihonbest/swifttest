@@ -483,9 +483,18 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
 // MARK: - Движок whisper.cpp (только процессор, без Metal)
 
-enum EngineError: Error {
+enum EngineError: LocalizedError {
     case noModel
     case loadFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .noModel:
+            return "Модель распознавания ещё не загружена. Откройте настройки и скачайте подходящий вариант."
+        case .loadFailed:
+            return "Не удалось открыть модель распознавания. Попробуйте скачать её заново."
+        }
+    }
 }
 
 final class WhisperEngine {
