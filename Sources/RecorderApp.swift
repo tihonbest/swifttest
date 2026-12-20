@@ -2286,7 +2286,7 @@ struct RecorderView: View {
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
-    @Environment(\\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
     @State private var subjectFilter = ""
