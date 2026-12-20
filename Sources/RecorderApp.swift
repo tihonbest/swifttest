@@ -364,15 +364,15 @@ struct ModelInfo: Identifiable {
 
 enum Models {
     static let all: [ModelInfo] = [
-        ModelInfo(id: "tiny", title: "Tiny", file: "ggml-tiny-q5_1.bin", sizeMB: 31,
-                  note: "Самая быстрая, русский заметно хуже", bundled: false),
-        ModelInfo(id: "base", title: "Base", file: "ggml-base-q5_1.bin", sizeMB: 57,
-                  note: "Баланс скорости и качества (встроена)", bundled: true),
-        ModelInfo(id: "small", title: "Small", file: "ggml-small-q5_1.bin", sizeMB: 181,
-                  note: "Лучше качество, но медленнее и тяжелее для памяти", bundled: false,
+        ModelInfo(id: "tiny", title: "Лёгкая", file: "ggml-tiny-q5_1.bin", sizeMB: 31,
+                  note: "Быстрая обработка, качество распознавания ниже", bundled: false),
+        ModelInfo(id: "base", title: "Стандартная", file: "ggml-base-q5_1.bin", sizeMB: 57,
+                  note: "Хороший баланс скорости и качества", bundled: false),
+        ModelInfo(id: "small", title: "Точная", file: "ggml-small-q5_1.bin", sizeMB: 181,
+                  note: "Более точное распознавание, требуется больше памяти", bundled: false,
                   warnBelow: 3),
-        ModelInfo(id: "medium", title: "Medium", file: "ggml-medium-q5_0.bin", sizeMB: 539,
-                  note: "Заметно точнее на русском, нужен телефон с большим объёмом памяти", bundled: false,
+        ModelInfo(id: "medium", title: "Максимально точная", file: "ggml-medium-q5_0.bin", sizeMB: 539,
+                  note: "Максимальное качество, высокая нагрузка на устройство", bundled: false,
                   blockBelow: 3.5, warnBelow: 5)
     ]
 
