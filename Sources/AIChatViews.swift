@@ -244,7 +244,7 @@ private struct AIChatConversationView: View {
                             }
                         }
 
-                        if aiHub.isGenerating && aiHub.activeRecID == "chat-\(chatID.uuidString)" {
+                        if aiHub.isGenerating && aiHub.activeRecID == "chat" {
                             HStack(alignment: .top, spacing: 10) {
                                 ProgressView().tint(Theme.accent)
                                 Group {
