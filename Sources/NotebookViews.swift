@@ -143,7 +143,11 @@ final class NotebookStore: ObservableObject {
         do {
             let data = drawing.dataRepresentation()
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
-            update(notebookID) { _ in }
+            // Any drawing change invalidates the previous OCR result for this page.
+            update(notebookID) { notebook in
+                guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                notebook.pages[index].recognizedText = ""
+            }
         } catch {
             lastError = "Не удалось сохранить рукописную страницу."
         }
@@ -561,9 +565,12 @@ struct NotebookEditorView: View {
                     languages: recognitionLanguages
                 )
                 await MainActor.run {
-                    recognizedText = text
                     store.saveRecognizedText(text, in: notebookID, pageID: pageID)
                     isRecognizing = false
+                    // The user may have navigated while Vision was processing.
+                    // Never display the previous page's result over a different page.
+                    guard selectedPageID == pageID else { return }
+                    recognizedText = text
                     showRecognizedText = true
                 }
             } catch {
