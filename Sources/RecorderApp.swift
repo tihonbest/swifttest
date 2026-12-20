@@ -2666,7 +2666,6 @@ struct RecorderView: View {
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
-    @State private var showAIChats = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
@@ -2810,9 +2809,7 @@ struct RecorderView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
-                        Button {
-                            showAIChats = true
-                        } label: {
+                        NavigationLink(destination: AIChatListView()) {
                             Image(systemName: "bubble.left.and.bubble.right")
                         }
                         .accessibilityLabel("ИИ")
@@ -2845,9 +2842,6 @@ struct RecorderView: View {
         }
         .sheet(isPresented: $showNotebooks) {
             NotebookLibraryView()
-        }
-        .sheet(isPresented: $showAIChats) {
-            AIChatListView()
         }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
