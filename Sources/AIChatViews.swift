@@ -739,9 +739,23 @@ private struct AIChatConversationView: View {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
+
+            // Vision otherwise tends to prefer the device's default OCR language.
+            // Put the current language first, but keep the other app language available.
+            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "ru"
+            request.recognitionLanguages = preferred.hasPrefix("en")
+                ? ["en-US", "ru-RU"]
+                : ["ru-RU", "en-US"]
+
             let handler = VNImageRequestHandler(data: data, options: [:])
             try handler.perform([request])
-            return (request.results ?? [])
+            let observations = (request.results ?? []).sorted {
+                if abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.018 {
+                    return $0.boundingBox.midY > $1.boundingBox.midY
+                }
+                return $0.boundingBox.minX < $1.boundingBox.minX
+            }
+            return observations
                 .compactMap { $0.topCandidates(1).first?.string }
                 .joined(separator: "\n")
         }.value
