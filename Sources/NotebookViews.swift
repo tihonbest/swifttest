@@ -217,6 +217,7 @@ struct NotebookLibraryView: View {
     @State private var openedNotebook: UUID?
     @State private var showCreate = false
     @State private var newTitle = ""
+    @State private var notebookToDelete: Notebook?
 
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
 
@@ -261,7 +262,7 @@ struct NotebookLibraryView: View {
                                         Label("Переименовать", systemImage: "pencil")
                                     }
                                     Button(role: .destructive) {
-                                        store.delete(notebook.id)
+                                        notebookToDelete = notebook
                                     } label: {
                                         Label("Удалить", systemImage: "trash")
                                     }
@@ -314,6 +315,20 @@ struct NotebookLibraryView: View {
             set: { openedNotebook = $0?.id }
         )) { route in
             NotebookEditorView(notebookID: route.id)
+        }
+        .alert("Удалить конспект?", isPresented: Binding(
+            get: { notebookToDelete != nil },
+            set: { if !$0 { notebookToDelete = nil } }
+        )) {
+            Button("Удалить", role: .destructive) {
+                if let notebook = notebookToDelete {
+                    store.delete(notebook.id)
+                }
+                notebookToDelete = nil
+            }
+            Button("Отмена", role: .cancel) { notebookToDelete = nil }
+        } message: {
+            Text("Конспект и все его страницы будут удалены с устройства.")
         }
         .alert("Конспекты", isPresented: Binding(
             get: { store.lastError != nil },
