@@ -73,7 +73,9 @@ final class NotebookStore: ObservableObject {
     }
 
     func create(title: String = "Новый конспект") -> UUID? {
-        let notebook = Notebook(title: title)
+        let defaultPaper = UserDefaults.standard.string(forKey: "notebookDefaultPaperStyle") ?? "ruled"
+        let firstPage = NotebookPage(title: "Страница 1", paperStyle: defaultPaper)
+        let notebook = Notebook(title: title, paperStyle: defaultPaper, pages: [firstPage])
         do {
             try fm.createDirectory(at: folder(notebook.id), withIntermediateDirectories: true)
             try persist(notebook)
@@ -367,12 +369,15 @@ struct NotebookEditorView: View {
     @State private var drawing = PKDrawing()
     @State private var title = ""
     @State private var showAssistantInfo = false
-    @State private var assistantTask = "summary"
+    @AppStorage("notebookAssistantTask") private var assistantTask = "summary"
+    @AppStorage("notebookRecognitionMode") private var recognitionMode = "auto"
+    @AppStorage("notebookAIDetail") private var aiDetail = "balanced"
+    @AppStorage("notebookAIIncludeDefinitions") private var includeDefinitions = true
+    @AppStorage("notebookAIIncludeExamples") private var includeExamples = true
     @State private var assistantDisplayMode = "formatted"
     @State private var assistantResult = ""
     @State private var assistantError: String?
     @State private var paperStyle = "ruled"
-    @State private var recognitionMode = "auto"
     @State private var recognizedText = ""
     @State private var showRecognizedText = false
     @State private var isRecognizing = false
@@ -711,6 +716,25 @@ struct NotebookEditorView: View {
             instruction = "Составь 8 вопросов для самопроверки по материалу, а в конце приведи ответы отдельным блоком."
         default:
             instruction = "Составь структурированный краткий конспект с заголовками и ключевыми тезисами."
+        }
+
+        if assistantTask == "summary" {
+            let detail: String
+            switch aiDetail {
+            case "concise":
+                detail = "Сделай конспект кратким: только основные идеи и необходимые факты."
+            case "detailed":
+                detail = "Сделай подробный конспект: раскрой важные связи, этапы и пояснения, не превращая его в дословную расшифровку."
+            default:
+                detail = "Соблюдай сбалансированную подробность: достаточно объяснений для понимания без второстепенных деталей."
+            }
+            instruction += "\n\nПОДРОБНОСТЬ: \(detail)"
+            if includeDefinitions {
+                instruction += "\nДобавляй точные определения ключевых терминов, если они присутствуют или объясняются в исходном материале."
+            }
+            if includeExamples {
+                instruction += "\nВключай полезные примеры из исходного материала; не выдумывай новые примеры от имени преподавателя."
+            }
         }
 
         aiHub.runNotebookTask(input: recognizedText, instruction: instruction) { result, error in
