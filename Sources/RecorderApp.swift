@@ -2066,37 +2066,29 @@ enum AITaskPreset: String, CaseIterable, Identifiable {
             Не добавляй резюме, комментарии или новую информацию.
             """
         case .custom:
-            return shared + """
-            
-            РЕЖИМ: ОТВЕТ НА ВОПРОС.
-            В первую очередь ответь именно на вопрос пользователя, а не пересказывай запись.
-            Дай прямой ответ, затем коротко объясни его и приведи подтверждающие детали из записи.
-            Если вопрос просит объяснить причину, связь или значение, проанализируй материал
-            и объясни эту связь своими словами. Не повторяй вопрос и не переписывай расшифровку.
-            Если в записи нет ответа, честно скажи об этом; можешь отделить подтверждённые факты
-            от осторожного вывода. Не выдумывай недостающие сведения.
+            return """
+            Ты универсальный русскоязычный ИИ-помощник.
+            Отвечай на вопрос пользователя как самостоятельный ассистент: используй свои общие
+            знания и рассуждения, а не ищи ответ в расшифровке аудиозаписи.
+            Вопрос может быть на любую тему и не обязан иметь отношение к записи.
+            Сначала дай прямой ответ, затем объяснение и полезные детали.
+            Если не уверен в факте, честно обозначь неопределённость. Не выдумывай источники,
+            цитаты или факты. Не пересказывай вопрос вместо ответа.
+            Отвечай на русском языке, если пользователь не попросил другой язык.
             """
         }
     }
 
     func makeUserPrompt(transcript: String, question: String) -> String {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self == .custom {
+            return q
+        }
         let source = """
         <TRANSCRIPT>
         \(transcript)
         </TRANSCRIPT>
         """
-        if self == .custom {
-            return """
-            ВОПРОС ПОЛЬЗОВАТЕЛЯ:
-            \(q)
-            
-            ИСТОЧНИК ДЛЯ ОТВЕТА:
-            \(source)
-            
-            Ответь на вопрос, используя источник. Не заменяй ответ пересказом источника.
-            """
-        }
         if !q.isEmpty {
             return """
             ДОПОЛНИТЕЛЬНОЕ ПОЖЕЛАНИЕ ПОЛЬЗОВАТЕЛЯ:
@@ -2213,12 +2205,12 @@ final class LocalAIHub: ObservableObject {
         streamingText = ""
 
         let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else {
+        if preset != .custom && clean.isEmpty {
             errorMessage = LocalAIError.emptyInput.localizedDescription
             return
         }
         if preset == .custom && question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            errorMessage = "Сначала напишите вопрос по этой записи."
+            errorMessage = "Сначала напишите свой вопрос."
             return
         }
 
@@ -3261,9 +3253,8 @@ struct DetailView: View {
                         Text("ГЕНЕРАЦИЯ В РЕАЛЬНОМ ВРЕМЕНИ")
                             .font(.caption2.weight(.bold))
                             .foregroundColor(Theme.accent)
-                        Text(aiHub.streamingText)
-                            .font(Theme.serif(CGFloat(textSize)))
-                            .lineSpacing(5)
+                        NotebookMarkdownView(markdown: aiHub.streamingText)
+                            .textSelection(.enabled)
                             .foregroundColor(Theme.text)
                     }
                     .padding(14)
@@ -3295,11 +3286,9 @@ struct DetailView: View {
                                 .font(.caption)
                                 .foregroundColor(Theme.muted)
                         }
-                        Text(art.result)
-                            .font(Theme.serif(CGFloat(textSize)))
-                            .lineSpacing(5)
-                            .foregroundColor(Theme.text)
+                        NotebookMarkdownView(markdown: art.result)
                             .textSelection(.enabled)
+                            .foregroundColor(Theme.text)
                         Text(art.modelName)
                             .font(.caption2)
                             .foregroundColor(Theme.muted)
