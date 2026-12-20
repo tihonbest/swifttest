@@ -191,9 +191,13 @@ struct NotebookLibraryView: View {
                                     Button {
                                         newTitle = notebook.title
                                         openedNotebook = notebook.id
+                                    } label: {
+                                        Label("Переименовать", systemImage: "pencil")
                                     }
-                                    Button("Удалить", systemImage: "trash", role: .destructive) {
+                                    Button(role: .destructive) {
                                         store.delete(notebook.id)
+                                    } label: {
+                                        Label("Удалить", systemImage: "trash")
                                     }
                                 }
                             }
