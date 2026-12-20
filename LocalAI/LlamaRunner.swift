@@ -274,7 +274,7 @@ public final class LlamaRunner {
         let largestCandidate = min(700, value.length / 2)
         guard largestCandidate >= 120 else { return nil }
 
-        for length in stride(from: largestCandidate, through: 120, by: -8) {
+        for length in stride(from: largestCandidate, through: 120, by: -1) {
             let firstRange = NSRange(location: value.length - (length * 2), length: length)
             let secondRange = NSRange(location: value.length - length, length: length)
             let first = value.substring(with: firstRange)
