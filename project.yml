@@ -1,6 +1,7 @@
 name: Demo
 options:
   bundleIdPrefix: com.example
+  # llama.cpp b5046 XCFramework requires iOS 16.4 or newer.
   deploymentTarget:
     iOS: "16.4"
 
