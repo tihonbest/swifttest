@@ -1849,7 +1849,7 @@ enum LLMModels {
     static let all: [LLMModelInfo] = [
         LLMModelInfo(
             id: "qwen25-0.5b",
-            title: "Qwen 2.5 · 0.5B (Ультралёгкая)",
+            title: "Лёгкая",
             file: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             sizeMB: 398,
             note: "Для старых и слабых iPhone (2–3 ГБ ОЗУ). Быстрые ответы и резюме.",
@@ -1858,7 +1858,7 @@ enum LLMModels {
         ),
         LLMModelInfo(
             id: "qwen25-1.5b",
-            title: "Qwen 2.5 · 1.5B (Оптимальная)",
+            title: "Стандартная",
             file: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
             sizeMB: 986,
             note: "Заметно грамотнее на русском языке. Рекомендуется от 3.5 ГБ ОЗУ.",
@@ -1867,7 +1867,7 @@ enum LLMModels {
         ),
         LLMModelInfo(
             id: "qwen25-3b",
-            title: "Qwen 2.5 · 3B (Продвинутая)",
+            title: "Точная",
             file: "qwen2.5-3b-instruct-q4_k_m.gguf",
             sizeMB: 1930,
             note: "Глубокий анализ лекций и встреч. Нужен современный iPhone (6+ ГБ ОЗУ).",
@@ -3042,6 +3042,7 @@ struct DetailView: View {
     @State private var customQuestion = ""
     @State private var copiedAI = false
     @State private var isPlayerExpanded = false
+    @AppStorage("showAISummary") private var showAISummary = true
 
     @State private var shareItem: ShareItem? = nil
     @State private var confirmDelete = false
@@ -3087,7 +3088,17 @@ struct DetailView: View {
                                         .font(.caption.weight(.bold))
                                         .foregroundColor(Theme.accent)
                                     if !item.meta.aiSummary.isEmpty {
-                                        summaryCallout(item.meta.aiSummary)
+                                        if showAISummary {
+                                            summaryCallout(item.meta.aiSummary)
+                                        } else {
+                                            Button {
+                                                showAISummary = true
+                                            } label: {
+                                                Label("Показать краткое резюме ИИ", systemImage: "sparkles")
+                                                    .font(.caption.weight(.semibold))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
                                     transcript(item)
                                 }
@@ -3116,7 +3127,17 @@ struct DetailView: View {
                                 aiStudioSection(item)
                             } else {
                                 if !item.meta.aiSummary.isEmpty {
-                                    summaryCallout(item.meta.aiSummary)
+                                    if showAISummary {
+                                        summaryCallout(item.meta.aiSummary)
+                                    } else {
+                                        Button {
+                                            showAISummary = true
+                                        } label: {
+                                            Label("Показать краткое резюме ИИ", systemImage: "sparkles")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                                 transcript(item)
                             }
@@ -3235,8 +3256,15 @@ struct DetailView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundColor(Theme.accent)
                 Spacer()
-                Button("Открыть студию") {
-                    activeTab = 1
+                HStack(spacing: 12) {
+                    Button("Открыть студию") {
+                        activeTab = 1
+                    }
+                    Button("Скрыть") {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showAISummary = false
+                        }
+                    }
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundColor(Theme.accent)
@@ -3432,6 +3460,21 @@ struct DetailView: View {
                         RoundedRectangle(cornerRadius: 14)
                             .fill(Theme.surface)
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 0.8))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .gesture(
+                        DragGesture(minimumDistance: 24)
+                            .onEnded { value in
+                                let horizontal = value.translation.width
+                                let vertical = value.translation.height
+                                if horizontal < -75 && abs(vertical) < 45 {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                        r.updateMeta(id) { meta in
+                                            meta.aiArtifacts.removeAll { $0.id == art.id }
+                                        }
+                                    }
+                                }
+                            }
                     )
                 }
             }
@@ -3836,10 +3879,8 @@ struct SettingsView: View {
                     settingsLink("Запись", detail: "Микрофон, поведение и сохранение", icon: "mic") {
                         Form { recordSection }
                     }
-                    if horizontalSizeClass == .regular {
-                        settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
-                            Form { notebookSection }
-                        }
+                    settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
+                        Form { notebookSection }
                     }
                     settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
                         Form { appearanceSection }
