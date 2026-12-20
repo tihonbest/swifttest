@@ -63,6 +63,7 @@ private struct StudyLibraryItem: Identifiable {
     let content: String
     let date: Date
     let fallbackSubject: String
+    let sourceID: String?
 
     var icon: String {
         switch kind {
@@ -74,6 +75,12 @@ private struct StudyLibraryItem: Identifiable {
         default: return "doc.text"
         }
     }
+}
+
+private struct StudyLibraryRelatedLink: Identifiable {
+    let item: StudyLibraryItem
+    let metadata: StudyLibraryMetadata
+    var id: String { item.id }
 }
 
 private struct StudyLibraryGroup: Identifiable {
@@ -103,13 +110,14 @@ struct StudyLibraryView: View {
             let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             return StudyLibraryItem(
-                id: "record:\(record.id)",
+                id: "record-\(record.id)",
                 title: record.title,
                 kind: "Запись",
                 subtitle: "Расшифровка аудио",
                 content: text,
                 date: record.date ?? Date.distantPast,
-                fallbackSubject: record.meta.subject
+                fallbackSubject: record.meta.subject,
+                sourceID: "record-\(record.id)"
             )
         }
 
@@ -119,19 +127,20 @@ struct StudyLibraryView: View {
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n\n")
             return StudyLibraryItem(
-                id: "notebook:\(notebook.id.uuidString)",
+                id: "notebook-\(notebook.id.uuidString)",
                 title: notebook.title,
                 kind: "Конспект",
                 subtitle: "\(notebook.pages.count) стр. · Рукописный блокнот",
                 content: text,
                 date: notebook.updatedAt,
-                fallbackSubject: ""
+                fallbackSubject: "",
+                sourceID: "notebook-\(notebook.id.uuidString)"
             )
         }
 
         let artifactItems = artifacts.items.map { artifact in
             StudyLibraryItem(
-                id: "artifact:\(artifact.id.uuidString)",
+                id: "artifact-\(artifact.id.uuidString)",
                 title: artifact.title,
                 kind: artifact.kind == "cards" ? "Карточки" :
                     (artifact.kind == "quiz" ? "Тест" :
@@ -139,16 +148,41 @@ struct StudyLibraryView: View {
                 subtitle: "StudyLab · \(artifact.sourceTitle)",
                 content: artifact.markdown,
                 date: artifact.createdAt,
-                fallbackSubject: ""
+                fallbackSubject: "",
+                sourceID: artifact.sourceID
             )
         }
 
         return (recordItems + notebookItems + artifactItems).sorted { $0.date > $1.date }
     }
 
+    private func metadata(for item: StudyLibraryItem) -> StudyLibraryMetadata {
+        let linkedSource = item.sourceID.flatMap { sourceID in
+            items.first { $0.id == sourceID }
+        }
+        return library.metadata(
+            for: item.sourceID ?? item.id,
+            fallbackSubject: linkedSource?.fallbackSubject ?? item.fallbackSubject
+        )
+    }
+
+    private func relatedLinks(for item: StudyLibraryItem) -> [StudyLibraryRelatedLink] {
+        let sourceID = item.sourceID ?? item.id
+        return items
+            .filter { $0.id != item.id && $0.sourceID == sourceID }
+            .map { StudyLibraryRelatedLink(item: $0, metadata: metadata(for: $0)) }
+    }
+
+    private func sourceLink(for item: StudyLibraryItem) -> StudyLibraryRelatedLink? {
+        guard let sourceID = item.sourceID,
+              sourceID != item.id,
+              let source = items.first(where: { $0.id == sourceID }) else { return nil }
+        return StudyLibraryRelatedLink(item: source, metadata: metadata(for: source))
+    }
+
     private var subjects: [String] {
         let values = items.map { item in
-            let value = library.metadata(for: item.id, fallbackSubject: item.fallbackSubject).subject
+            let value = metadata(for: item).subject
             return value.isEmpty ? "Без предмета" : value
         }
         return ["Все"] + Array(Set(values)).sorted()
@@ -156,7 +190,7 @@ struct StudyLibraryView: View {
 
     private var filteredItems: [StudyLibraryItem] {
         items.filter { item in
-            let meta = library.metadata(for: item.id, fallbackSubject: item.fallbackSubject)
+            let meta = metadata(for: item)
             let subject = meta.subject.isEmpty ? "Без предмета" : meta.subject
             let matchesSubject = selectedSubject == "Все" || subject == selectedSubject
             let matchesQuery = query.isEmpty
@@ -170,7 +204,7 @@ struct StudyLibraryView: View {
 
     private var groupedItems: [StudyLibraryGroup] {
         let groups = Dictionary(grouping: filteredItems) { item in
-            let subject = library.metadata(for: item.id, fallbackSubject: item.fallbackSubject).subject
+            let subject = metadata(for: item).subject
             return subject.isEmpty ? "Без предмета" : subject
         }
         return groups.keys.sorted().map { key in
@@ -212,10 +246,10 @@ struct StudyLibraryView: View {
         .sheet(item: $editing) { route in
             StudyLibraryMetadataEditor(
                 title: route.item.title,
-                initialSubject: library.metadata(for: route.item.id, fallbackSubject: route.item.fallbackSubject).subject,
-                initialTopic: library.metadata(for: route.item.id, fallbackSubject: route.item.fallbackSubject).topic
+                initialSubject: metadata(for: route.item).subject,
+                initialTopic: metadata(for: route.item).topic
             ) { subject, topic in
-                library.update(id: route.item.id, subject: subject, topic: topic)
+                library.update(id: route.item.sourceID ?? route.item.id, subject: subject, topic: topic)
             }
         }
         .tint(Theme.accent)
@@ -304,7 +338,12 @@ struct StudyLibraryView: View {
             }
 
             ForEach(items) { item in
-                NavigationLink(destination: StudyLibraryDetailView(item: item, metadata: library.metadata(for: item.id, fallbackSubject: item.fallbackSubject))) {
+                NavigationLink(destination: StudyLibraryDetailView(
+                    item: item,
+                    metadata: metadata(for: item),
+                    relatedItems: relatedLinks(for: item),
+                    sourceItem: sourceLink(for: item)
+                )) {
                     itemRow(item)
                 }
                 .buttonStyle(.plain)
@@ -328,7 +367,7 @@ struct StudyLibraryView: View {
     }
 
     private func itemRow(_ item: StudyLibraryItem) -> some View {
-        let meta = library.metadata(for: item.id, fallbackSubject: item.fallbackSubject)
+        let meta = metadata(for: item)
         return HStack(spacing: 12) {
             Image(systemName: item.icon)
                 .font(.system(size: 17, weight: .medium))
@@ -383,6 +422,8 @@ struct StudyLibraryView: View {
 private struct StudyLibraryDetailView: View {
     let item: StudyLibraryItem
     let metadata: StudyLibraryMetadata
+    let relatedItems: [StudyLibraryRelatedLink]
+    let sourceItem: StudyLibraryRelatedLink?
 
     var body: some View {
         ZStack {
@@ -409,6 +450,44 @@ private struct StudyLibraryDetailView: View {
 
                     Divider().overlay(Theme.line)
 
+                    if let sourceItem = sourceItem {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("ИСХОДНЫЙ МАТЕРИАЛ")
+                                .font(.caption.weight(.semibold))
+                                .tracking(0.8)
+                                .foregroundColor(Theme.muted)
+                            NavigationLink(destination: StudyLibraryDetailView(
+                                item: sourceItem.item,
+                                metadata: sourceItem.metadata,
+                                relatedItems: [],
+                                sourceItem: nil
+                            )) {
+                                relatedRow(sourceItem)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if !relatedItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("СОЗДАНО ИЗ ЭТОГО МАТЕРИАЛА")
+                                .font(.caption.weight(.semibold))
+                                .tracking(0.8)
+                                .foregroundColor(Theme.muted)
+                            ForEach(relatedItems) { link in
+                                NavigationLink(destination: StudyLibraryDetailView(
+                                    item: link.item,
+                                    metadata: link.metadata,
+                                    relatedItems: [],
+                                    sourceItem: nil
+                                )) {
+                                    relatedRow(link)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
                     if item.content.isEmpty {
                         Text("Для этого материала пока нет распознанного текста.")
                             .foregroundColor(Theme.muted)
@@ -428,6 +507,31 @@ private struct StudyLibraryDetailView: View {
         .navigationTitle("Материал")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private func relatedRow(_ link: StudyLibraryRelatedLink) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: link.item.icon)
+                .foregroundColor(Theme.accent)
+                .frame(width: 34, height: 34)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(link.item.title)
+                    .font(Theme.serif(15, .bold))
+                    .foregroundColor(Theme.text)
+                    .lineLimit(2)
+                Text(link.item.kind)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.muted)
+        }
+        .padding(10)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
 }
 
 private struct StudyLibraryMetadataEditor: View {
