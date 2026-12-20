@@ -168,7 +168,7 @@ struct StudyLibraryView: View {
             return subject.isEmpty ? "Без предмета" : subject
         }
         return groups.keys.sorted().map { key in
-            (subject: key, items: groups[key] ?? [])
+            StudyLibraryGroup(subject: key, items: groups[key] ?? [])
         }
     }
 
