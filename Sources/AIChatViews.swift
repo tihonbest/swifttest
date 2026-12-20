@@ -76,7 +76,6 @@ final class AIChatStore: ObservableObject {
             }
         }
 
-        chats.sort { $0.updatedAt > $1.updatedAt }
         persist()
     }
 
@@ -105,69 +104,74 @@ struct AIChatListView: View {
     var body: some View {
         ZStack {
             Background()
-            if store.chats.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "bubble.left.and.bubble.right")
-                        .font(.system(size: 38, weight: .light))
-                        .foregroundColor(Theme.accent)
-                    Text("Твои разговоры с ИИ")
-                        .font(Theme.serif(21, .bold))
-                        .foregroundColor(Theme.text)
-                    Text("Создай чат и общайся с локальной нейросетью. История останется на устройстве.")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.muted)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 340)
-                    Button(action: openNewChat) {
-                        Label("Новый чат", systemImage: "plus")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .padding(.top, 5)
-                }
-                .padding(28)
-            } else {
-                List {
-                    ForEach(store.chats) { chat in
-                        NavigationLink(destination: AIChatConversationView(chatID: chat.id)) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "bubble.left")
-                                    .font(.title3)
-                                    .foregroundColor(Theme.accent)
-                                    .frame(width: 38, height: 38)
-                                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(chat.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(Theme.text)
-                                        .lineLimit(1)
-                                    Text(chat.preview)
-                                        .font(.caption)
-                                        .foregroundColor(Theme.muted)
-                                        .lineLimit(2)
-                                }
-                                Spacer(minLength: 4)
-                                Text(chat.updatedAt, style: .relative)
-                                    .font(.caption2)
+
+            // Keep the List mounted even when it is empty. Replacing the root
+            // content while a NavigationLink is active can reset the navigation
+            // stack on iPad, especially when a chat receives its first message.
+            List {
+                ForEach(store.chats) { chat in
+                    NavigationLink(destination: AIChatConversationView(chatID: chat.id)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "bubble.left")
+                                .font(.title3)
+                                .foregroundColor(Theme.accent)
+                                .frame(width: 38, height: 38)
+                                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(chat.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(Theme.text)
+                                    .lineLimit(1)
+                                Text(chat.preview)
+                                    .font(.caption)
                                     .foregroundColor(Theme.muted)
+                                    .lineLimit(2)
                             }
-                            .padding(.vertical, 5)
+                            Spacer(minLength: 4)
+                            Text(chat.updatedAt, style: .relative)
+                                .font(.caption2)
+                                .foregroundColor(Theme.muted)
                         }
-                        .listRowBackground(Theme.surface)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                chatToDelete = chat
-                            } label: {
-                                Label("Удалить", systemImage: "trash")
-                            }
+                        .padding(.vertical, 5)
+                    }
+                    .listRowBackground(Theme.surface)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            chatToDelete = chat
+                        } label: {
+                            Label("Удалить", systemImage: "trash")
                         }
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .overlay {
+                if store.chats.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.system(size: 38, weight: .light))
+                            .foregroundColor(Theme.accent)
+                        Text("Твои разговоры с ИИ")
+                            .font(Theme.serif(21, .bold))
+                            .foregroundColor(Theme.text)
+                        Text("Создай чат и общайся с локальной нейросетью. История останется на устройстве.")
+                            .font(.subheadline)
+                            .foregroundColor(Theme.muted)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 340)
+                        Button(action: openNewChat) {
+                            Label("Новый чат", systemImage: "plus")
+                                .font(.headline)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 11)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .padding(.top, 5)
+                    }
+                    .padding(28)
+                }
             }
 
             NavigationLink(
