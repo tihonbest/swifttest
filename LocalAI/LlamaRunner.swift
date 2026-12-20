@@ -67,9 +67,17 @@ public struct AIExecutionConfig: Equatable, Sendable {
     public let maxInputChars: Int
     public let deviceRAMGB: Double
     public let isWeakDevice: Bool
+    public let temperature: Double = 0.7
+    public let topP: Double = 0.8
+    public let repetitionPenalty: Double = 1.05
 
     public static func resolve(preferred: AIPerformanceMode) -> AIExecutionConfig {
         let ramGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        let temperature = min(1.2, max(0.2, UserDefaults.standard.object(forKey: "aiTemperature") as? Double ?? 0.7))
+        let topP = min(0.98, max(0.5, UserDefaults.standard.object(forKey: "aiTopP") as? Double ?? 0.8))
+        let repetitionPenalty = min(1.3, max(1.0, UserDefaults.standard.object(forKey: "aiRepetitionPenalty") as? Double ?? 1.05))
+        let responseLength = min(2, max(0, UserDefaults.standard.integer(forKey: "aiResponseLength")))
+        let responseMultiplier = [0.72, 1.0, 1.25][responseLength]
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let isWeak = ramGB < 3.6 || cores <= 4
 
@@ -92,33 +100,42 @@ public struct AIExecutionConfig: Equatable, Sendable {
                 resolvedMode: .lite,
                 contextSize: 1024,
                 batchSize: 128,
-                maxTokens: 220,
+                maxTokens: Int(Double(220) * responseMultiplier),
                 threads: max(1, min(2, cores - 1)),
                 maxInputChars: 2200,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         case .balanced:
             return AIExecutionConfig(
                 resolvedMode: .balanced,
                 contextSize: 2048,
                 batchSize: 256,
-                maxTokens: 420,
+                maxTokens: Int(Double(420) * responseMultiplier),
                 threads: max(2, min(4, cores - 1)),
                 maxInputChars: 4800,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         case .full:
             return AIExecutionConfig(
                 resolvedMode: .full,
                 contextSize: 4096,
                 batchSize: 512,
-                maxTokens: 768,
+                maxTokens: Int(Double(768) * responseMultiplier),
                 threads: max(2, min(6, cores - 1)),
                 maxInputChars: 10000,
                 deviceRAMGB: ramGB,
-                isWeakDevice: isWeak
+                isWeakDevice: isWeak,
+                temperature: temperature,
+                topP: topP,
+                repetitionPenalty: repetitionPenalty
             )
         }
     }
@@ -257,10 +274,10 @@ public final class LlamaRunner {
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
         llama_sampler_chain_add(smpl, llama_sampler_init_top_k(20))
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.8, 1))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(config.topP, 1))
         // Apply repetition penalty after top-k/top-p to keep sampling efficient.
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(64, 1.05, 0.0, 0.0))
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7))
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(64, config.repetitionPenalty, 0.0, 0.0))
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(config.temperature))
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
 
         let step = max(1, Int(config.batchSize))
