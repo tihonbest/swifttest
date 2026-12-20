@@ -78,13 +78,6 @@ jobs:
           )
           PKG
 
-      - name: Download model (base, quantized)
-        run: |
-          mkdir -p Resources
-          curl -L --fail -o Resources/ggml-base-q5_1.bin \
-            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
-          ls -l Resources
-
       - name: Download fonts (PT Serif)
         continue-on-error: true
         run: |
