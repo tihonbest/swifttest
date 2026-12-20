@@ -108,12 +108,15 @@ struct StudyLibraryView: View {
     private var items: [StudyLibraryItem] {
         let recordItems = recordings.compactMap { record -> StudyLibraryItem? in
             let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+            guard !text.isEmpty || record.hasAudio || record.done else { return nil }
+            let subtitle = text.isEmpty
+                ? "Аудиозапись · \(Fmt.duration(record.seconds))"
+                : "Расшифровка · \(Fmt.duration(record.seconds))"
             return StudyLibraryItem(
                 id: "record-\(record.id)",
                 title: record.title,
                 kind: "Запись",
-                subtitle: "Расшифровка аудио",
+                subtitle: subtitle,
                 content: text,
                 date: record.date ?? Date.distantPast,
                 fallbackSubject: record.meta.subject,
