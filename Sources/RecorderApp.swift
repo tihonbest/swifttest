@@ -1848,6 +1848,15 @@ struct LLMModelInfo: Identifiable {
 enum LLMModels {
     static let all: [LLMModelInfo] = [
         LLMModelInfo(
+            id: "qwen3-0.6b",
+            title: "Qwen3 · 0.6B (размышление)",
+            file: "Qwen3-0.6B-Q4_0.gguf",
+            sizeMB: 429,
+            note: "Экспериментальная модель Qwen3 с переключаемым режимом размышления. Компактная, но уступает более крупным моделям по качеству.",
+            minRAMGB: 2.4,
+            urlString: "https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf"
+        ),
+        LLMModelInfo(
             id: "qwen25-0.5b",
             title: "Лёгкая",
             file: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
