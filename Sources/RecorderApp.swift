@@ -37,6 +37,7 @@ struct RootView: View {
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
     @AppStorage("accentColor") private var accentColor = 0
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
 
     private var selectedAccent: Color {
         switch accentColor {
@@ -59,7 +60,13 @@ struct RootView: View {
     var body: some View {
         ZStack {
             RecorderView()
-            if locked { LockView(unlock: unlock) }
+            if !hasCompletedOnboarding {
+                FirstLaunchOnboardingView()
+                    .transition(.opacity)
+                    .zIndex(2)
+            } else if locked {
+                LockView(unlock: unlock)
+            }
         }
         .preferredColorScheme(scheme)
         .tint(selectedAccent)
@@ -3339,6 +3346,8 @@ struct SettingsView: View {
     @AppStorage("cleanDays") private var cleanDays = 0
     @AppStorage("liveOn") private var liveOn = false
     @AppStorage("backupDays") private var backupDays = 7
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("onboardingStep") private var onboardingStep = 0
 
     @State private var confirmFree = false
     @State private var shareItem: ShareItem? = nil
@@ -3376,6 +3385,7 @@ struct SettingsView: View {
                     storageSection
                     statsSection
                     otherSection
+                    onboardingSection
                 }
             }
             .navigationTitle("Настройки")
@@ -3395,6 +3405,23 @@ struct SettingsView: View {
                 Text("У всех расшифрованных записей останется только текст.")
             }
         }
+    }
+
+    private var onboardingSection: some View {
+        Section(
+            header: Text("Знакомство с приложением"),
+            footer: Text("Можно пройти короткое знакомство ещё раз в любой момент.")
+        ) {
+            Button {
+                onboardingStep = 0
+                hasCompletedOnboarding = false
+                presentation.wrappedValue.dismiss()
+            } label: {
+                Label("Показать приветствие", systemImage: "sparkles")
+                    .foregroundColor(Theme.accent)
+            }
+        }
+        .listRowBackground(Theme.surface)
     }
 
     // Локальный ИИ (Qwen 2.5)
@@ -3747,5 +3774,168 @@ struct SavedPhrasesView: View {
             .onDelete { r.removeSaved(at: $0) }
         }
         .navigationTitle("Сохранённые фразы")
+    }
+}
+
+// MARK: - Первое знакомство
+
+private struct OnboardingPage {
+    let eyebrow: String
+    let title: String
+    let detail: String
+    let symbol: String
+    let bullets: [String]
+}
+
+struct FirstLaunchOnboardingView: View {
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("onboardingStep") private var savedStep = 0
+    @State private var step = 0
+    @State private var appeared = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private let pages: [OnboardingPage] = [
+        OnboardingPage(eyebrow: "ТИХОЕ МЕСТО ДЛЯ ВАЖНОГО", title: "Привет! Это твоя студия лекций.", detail: "Записывай занятия, превращай речь в текст и возвращайся к главным мыслям — всё в одном приложении.", symbol: "waveform", bullets: ["Записи хранятся на устройстве", "Интерфейс подстраивается под iPhone и iPad"]),
+        OnboardingPage(eyebrow: "ШАГ 01 · ЗАПИСЬ", title: "Сохраняй объяснения.", detail: "Начни запись перед лекцией. Приложение покажет, что микрофон работает, а готовая запись появится в библиотеке.", symbol: "record.circle", bullets: ["Запись можно остановить в любой момент", "Длинные занятия сохраняются частями"]),
+        OnboardingPage(eyebrow: "ШАГ 02 · РАСШИФРОВКА", title: "Речь становится текстом.", detail: "Whisper распознаёт сказанное и помогает быстро найти нужный фрагмент занятия.", symbol: "text.alignleft", bullets: ["Выбирай подходящую модель", "Можно указать язык или включить автоопределение"]),
+        OnboardingPage(eyebrow: "ШАГ 03 · ЛОКАЛЬНЫЙ ИИ", title: "Выделяй главное.", detail: "Локальный ИИ может подготовить краткое резюме и помочь собрать задачи по материалу.", symbol: "sparkles", bullets: ["Модель выбирается в настройках", "Работа локальной модели зависит от памяти устройства"]),
+        OnboardingPage(eyebrow: "ШАГ 04 · БИБЛИОТЕКА", title: "Порядок в материалах.", detail: "Возвращайся к сохранённым занятиям, ищи нужное и настраивай порядок списка под себя.", symbol: "books.vertical", bullets: ["Поиск по записям и тексту", "Избранное и несколько вариантов сортировки"]),
+        OnboardingPage(eyebrow: "ШАГ 05 · ТВОЙ СТИЛЬ", title: "Настрой всё под себя.", detail: "Выбери тему, цвет акцента, размер текста и компактность списка. На iPad будет больше пространства для работы.", symbol: "slider.horizontal.3", bullets: ["Светлая, тёмная или системная тема", "Параметры можно изменить позже"])
+    ]
+
+    private var current: OnboardingPage { pages[min(step, pages.count - 1)] }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                RadialGradient(colors: [Theme.accent.opacity(0.18), .clear], center: .topTrailing, startRadius: 20, endRadius: proxy.size.width * 0.9)
+                    .ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    HStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "waveform").font(.system(size: 17, weight: .bold)).foregroundColor(Theme.accent)
+                            Text("LECTURE AI").font(.system(size: 12, weight: .bold, design: .rounded)).tracking(2.2)
+                        }
+                        Spacer()
+                        Button("Пропустить") { finish() }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 18)
+
+                    Spacer(minLength: 18)
+
+                    VStack(spacing: 0) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 34, style: .continuous)
+                                .fill(Theme.accent.opacity(0.09))
+                                .frame(width: min(proxy.size.width * 0.58, 270), height: min(proxy.size.width * 0.58, 270))
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .stroke(Theme.accent.opacity(0.18), lineWidth: 1)
+                                .frame(width: min(proxy.size.width * 0.48, 222), height: min(proxy.size.width * 0.48, 222))
+                            Image(systemName: current.symbol)
+                                .font(.system(size: min(proxy.size.width * 0.19, 88), weight: .light))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(Theme.accent)
+                                .scaleEffect(appeared ? 1 : 0.82)
+                                .opacity(appeared ? 1 : 0.5)
+                        }
+                        .frame(height: min(proxy.size.width * 0.64, 292))
+                        .animation(.spring(response: 0.55, dampingFraction: 0.72), value: step)
+                        .padding(.bottom, 30)
+
+                        Text(current.eyebrow)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .tracking(2)
+                            .foregroundColor(Theme.accent)
+                            .padding(.bottom, 12)
+
+                        Text(current.title)
+                            .font(.system(size: horizontalSizeClass == .regular ? 38 : 32, weight: .bold, design: .rounded))
+                            .multilineTextAlignment(.center)
+                            .foregroundColor(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 18)
+
+                        Text(current.detail)
+                            .font(.system(size: 16))
+                            .lineSpacing(5)
+                            .multilineTextAlignment(.center)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 540)
+                            .padding(.top, 14)
+                            .padding(.horizontal, 24)
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(current.bullets, id: \.self) { item in
+                                HStack(alignment: .top, spacing: 11) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accent)
+                                    Text(item).font(.subheadline).foregroundColor(.primary.opacity(0.82))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 500, alignment: .leading)
+                        .padding(.top, 25)
+                        .padding(.horizontal, 30)
+                    }
+                    .id(step)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+                    .animation(.easeInOut(duration: 0.28), value: step)
+
+                    Spacer(minLength: 18)
+
+                    VStack(spacing: 18) {
+                        HStack(spacing: 7) {
+                            ForEach(pages.indices, id: \.self) { index in
+                                Capsule()
+                                    .fill(index == step ? Theme.accent : Color.secondary.opacity(0.22))
+                                    .frame(width: index == step ? 25 : 7, height: 7)
+                                    .animation(.spring(response: 0.35), value: step)
+                            }
+                        }
+
+                        Button(action: advance) {
+                            HStack(spacing: 10) {
+                                Text(step == pages.count - 1 ? "Начать работу" : "Продолжить")
+                                Image(systemName: step == pages.count - 1 ? "checkmark" : "arrow.right")
+                            }
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: 500)
+                            .frame(height: 56)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .shadow(color: Theme.accent.opacity(0.25), radius: 16, y: 7)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 24)
+                    }
+                    .padding(.bottom, max(proxy.safeAreaInsets.bottom == 0 ? 22 : 14, 14))
+                }
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .onAppear {
+                step = min(max(savedStep, 0), pages.count - 1)
+                withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.08)) { appeared = true }
+            }
+            .onChange(of: step) { newValue in savedStep = newValue }
+        }
+    }
+
+    private func advance() {
+        if step < pages.count - 1 {
+            withAnimation { step += 1 }
+        } else {
+            finish()
+        }
+    }
+
+    private func finish() {
+        savedStep = 0
+        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboarding = true }
     }
 }
