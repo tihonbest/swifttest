@@ -2291,6 +2291,11 @@ final class LocalAIHub: ObservableObject {
         errorMessage = nil
         streamingText = ""
 
+        guard isAIEnabled else {
+            errorMessage = "Локальный ИИ выключен в настройках."
+            return
+        }
+
         let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         if preset != .custom && clean.isEmpty {
             errorMessage = LocalAIError.emptyInput.localizedDescription
@@ -2387,6 +2392,13 @@ final class LocalAIHub: ObservableObject {
         refreshConfig()
         errorMessage = nil
         streamingText = ""
+
+        guard isAIEnabled else {
+            let message = "Локальный ИИ выключен в настройках."
+            errorMessage = message
+            completion(nil, message)
+            return
+        }
 
         let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
