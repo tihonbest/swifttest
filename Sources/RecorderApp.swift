@@ -821,6 +821,33 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var sessionID = ""
     private var markList: [Double] = []
     private var queue: [String] = []
+    private let transcriptionLock = NSLock()
+    private var cancelledTranscriptions = Set<String>()
+
+    private func isTranscriptionCancelled(_ id: String) -> Bool {
+        transcriptionLock.lock()
+        defer { transcriptionLock.unlock() }
+        return cancelledTranscriptions.contains(id)
+    }
+
+    private func clearTranscriptionCancellation(_ id: String) {
+        transcriptionLock.lock()
+        cancelledTranscriptions.remove(id)
+        transcriptionLock.unlock()
+    }
+
+    private func persistTranscriptionProgress(_ id: String, segments: [Seg], model: String, timestamps: Bool) -> Bool {
+        transcriptionLock.lock()
+        defer { transcriptionLock.unlock() }
+        guard !cancelledTranscriptions.contains(id) else { return false }
+        let rendered = Recorder.render(segments, ts: timestamps)
+        try? rendered.write(to: Store.txt(id), atomically: true, encoding: .utf8)
+        var meta = Store.loadMeta(id)
+        meta.segs = segments
+        meta.model = model
+        Store.saveMeta(id, meta)
+        return true
+    }
 
     // расшифровка на лету
     private let liveQueue = DispatchQueue(label: "live.transcribe", qos: .userInitiated)
@@ -1392,6 +1419,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func run(_ id: String) {
+        clearTranscriptionCancellation(id)
         busyID = id
         progress = 0
         status = "Загрузка модели…"
@@ -1407,7 +1435,6 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let th = threads
         let at = autoTitle
         let wav = Store.wav(id)
-        let txt = Store.txt(id)
 
         DispatchQueue.global(qos: .userInitiated).async {
             let started = Date()
@@ -1422,10 +1449,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     throw NSError(domain: "rec", code: 1,
                                   userInfo: [NSLocalizedDescriptionKey: "Нужен звук 16 кГц"])
                 }
-                let chunkFrames = AVAudioFrameCount(16000 * 120)   // куски по 2 минуты
+                let chunkFrames = AVAudioFrameCount(16000 * 120)
                 var finished = false
 
                 while !finished && file.framePosition < file.length {
+                    if self.isTranscriptionCancelled(id) { break }
                     try autoreleasepool {
                         let startFrame = file.framePosition
                         guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
@@ -1441,18 +1469,21 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                                                 count: Int(buf.frameLength)))
                         let part = self.engine.transcribe(samples: samples, language: lang,
                                                           offset: Double(startFrame) / 16000.0, threads: th)
+                        if self.isTranscriptionCancelled(id) {
+                            finished = true
+                            return
+                        }
                         segs.append(contentsOf: part)
-
-                        try? Recorder.render(segs, ts: ts).write(to: txt, atomically: true, encoding: .utf8)
-                        var m = Store.loadMeta(id)
-                        m.segs = segs
-                        m.model = mid
-                        Store.saveMeta(id, m)
+                        if !self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                            finished = true
+                            return
+                        }
 
                         let frac = Double(file.framePosition) / Double(max(1, file.length))
-                        let snapMeta = m
+                        let snapMeta = Store.loadMeta(id)
                         let plain = segs.map { $0.s }.joined(separator: " ")
                         DispatchQueue.main.async {
+                            guard !self.isTranscriptionCancelled(id) else { return }
                             self.progress = frac
                             self.status = "Расшифровка: \(Int(frac * 100))%"
                             if let i = self.recs.firstIndex(where: { $0.id == id }) {
@@ -1468,17 +1499,25 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
 
             let sec = Int(Date().timeIntervalSince(started))
-            if failed == nil {
-                var m = Store.loadMeta(id)
-                m.proc = sec
-                if at && m.title.isEmpty, let first = segs.first {
-                    m.title = Recorder.makeTitle(first.s)
+            self.transcriptionLock.lock()
+            let cancelled = self.cancelledTranscriptions.contains(id)
+            if !cancelled && failed == nil {
+                var meta = Store.loadMeta(id)
+                meta.proc = sec
+                if at && meta.title.isEmpty, let first = segs.first {
+                    meta.title = Recorder.makeTitle(first.s)
                 }
-                Store.saveMeta(id, m)
+                Store.saveMeta(id, meta)
             }
+            self.transcriptionLock.unlock()
+
             DispatchQueue.main.async {
-                if let f = failed {
-                    self.status = "Ошибка: \(f)"
+                let wasCancelled = self.isTranscriptionCancelled(id)
+                if wasCancelled {
+                    self.clearTranscriptionCancellation(id)
+                    self.status = "Запись удалена"
+                } else if let failure = failed {
+                    self.status = "Ошибка: \(failure)"
                 } else {
                     self.status = "Готово за \(sec) с"
                     self.notifyDone(id)
@@ -1610,7 +1649,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: Удаление и экспорт
 
     func delete(_ id: String) {
-        guard busyID != id else { return }
+        if busyID == id {
+            transcriptionLock.lock()
+            cancelledTranscriptions.insert(id)
+            transcriptionLock.unlock()
+        }
         if playingID == id { stopPlay() }
         queue.removeAll { $0 == id }
         queueCount = queue.count
