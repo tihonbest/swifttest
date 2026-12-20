@@ -2877,7 +2877,7 @@ struct RecorderView: View {
 
     private var statusRow: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(r.status)
+            Text(String(describing: r.status))
                 .font(.footnote)
                 .foregroundColor(Theme.muted)
              if r.busy {
