@@ -1,4 +1,51 @@
 import SwiftUI
+import PhotosUI
+import Vision
+import AVFoundation
+
+
+private struct AIChatCameraPicker: UIViewControllerRepresentable {
+    @Binding var image: UIImage?
+    @Environment(\.presentationMode) private var presentationMode
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(image: $image) {
+            presentationMode.wrappedValue.dismiss()
+        }
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        @Binding private var image: UIImage?
+        private let dismiss: () -> Void
+
+        init(image: Binding<UIImage?>, dismiss: @escaping () -> Void) {
+            _image = image
+            self.dismiss = dismiss
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let picked = info[.originalImage] as? UIImage {
+                image = picked
+            }
+            dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            dismiss()
+        }
+    }
+}
 
 // MARK: - Persistent local AI conversations
 
@@ -11,6 +58,8 @@ struct AIChatMessage: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var role: Role
     var content: String
+    var imageData: Data? = nil
+    var imageOCRText: String? = nil
     var createdAt: Date = Date()
 }
 
@@ -230,10 +279,20 @@ private struct AIChatConversationView: View {
     @ObservedObject private var aiHub = LocalAIHub.shared
     @State private var draft = ""
     @State private var errorText: String?
+    @State private var selectedImage: UIImage?
+    @State private var showCamera = false
+    @State private var showPhotoPicker = false
+    @State private var photoPickerItem: PhotosPickerItem?
+    @State private var isPreparingImage = false
+    @AppStorage("aiChatResponseMode") private var responseMode = "normal"
     @FocusState private var inputFocused: Bool
 
     private var chat: AIChat? {
         store.chats.first(where: { $0.id == chatID })
+    }
+
+    private var modelSupportsThinking: Bool {
+        aiHub.selectedModelID.lowercased().hasPrefix("qwen3")
     }
 
     var body: some View {
@@ -246,6 +305,9 @@ private struct AIChatConversationView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         if let chat = chat {
+                            if chat.messages.isEmpty {
+                                starterPrompts
+                            }
                             ForEach(chat.messages) { message in
                                 messageBubble(message)
                                     .id(message.id)
@@ -256,7 +318,10 @@ private struct AIChatConversationView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 ProgressView().tint(Theme.accent)
                                 Group {
-                                    if aiHub.streamingText.isEmpty {
+                                    if isPreparingImage || (modelSupportsThinking && responseMode == "think") {
+                                        Text(isPreparingImage ? "Распознаю текст на изображении…" : "Провожу тщательный анализ…")
+                                            .foregroundColor(Theme.muted)
+                                    } else if aiHub.streamingText.isEmpty {
                                         Text("Думаю…").foregroundColor(Theme.muted)
                                     } else {
                                         NotebookMarkdownView(markdown: aiHub.streamingText)
@@ -288,6 +353,25 @@ private struct AIChatConversationView: View {
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle(chat?.title ?? "Чат")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: photoPickerItem) { item in
+            guard let item else { return }
+            Task {
+                do {
+                    if let data = try await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        selectedImage = optimizedImage(image)
+                    }
+                } catch {
+                    errorText = "Не удалось открыть изображение из галереи."
+                }
+                photoPickerItem = nil
+            }
+        }
+        .sheet(isPresented: $showCamera) {
+            AIChatCameraPicker(image: $selectedImage)
+                .ignoresSafeArea()
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItem, matching: .images)
         .alert("Не удалось получить ответ", isPresented: Binding(
             get: { errorText != nil },
             set: { if !$0 { errorText = nil } }
@@ -296,6 +380,39 @@ private struct AIChatConversationView: View {
         } message: {
             Text(errorText ?? "")
         }
+    }
+
+
+    private var starterPrompts: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("С чего начнём?")
+                .font(Theme.serif(21, .bold))
+                .foregroundColor(Theme.text)
+            Text("Можно задать вопрос, попросить объяснить тему или прикрепить фотографию задания.")
+                .font(.subheadline)
+                .foregroundColor(Theme.muted)
+            ForEach(["Объясни тему простыми словами", "Помоги решить задачу по шагам", "Составь краткий конспект"], id: \.self) { prompt in
+                Button {
+                    draft = prompt
+                    inputFocused = true
+                } label: {
+                    HStack {
+                        Text(prompt)
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption)
+                    }
+                    .foregroundColor(Theme.text)
+                    .padding(12)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.line, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: 620, alignment: .leading)
+        .padding(.top, 24)
     }
 
     private var modelNotice: some View {
@@ -320,13 +437,22 @@ private struct AIChatConversationView: View {
     private func messageBubble(_ message: AIChatMessage) -> some View {
         HStack {
             if message.role == .assistant {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
                             .foregroundColor(Theme.accent)
                         Text("Локальный ИИ")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(Theme.muted)
+                        Spacer()
+                        Button {
+                            UIPasteboard.general.string = message.content
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption)
+                                .foregroundColor(Theme.muted)
+                        }
+                        .accessibilityLabel("Скопировать ответ")
                     }
                     NotebookMarkdownView(markdown: message.content)
                 }
@@ -336,43 +462,139 @@ private struct AIChatConversationView: View {
                 Spacer(minLength: 28)
             } else {
                 Spacer(minLength: 42)
-                Text(message.content)
-                    .font(.system(size: 16))
-                    .foregroundColor(.white)
-                    .padding(14)
-                    .frame(maxWidth: 620, alignment: .leading)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 8) {
+                    if let data = message.imageData, let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 280, maxHeight: 210)
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                    }
+                    Text(message.content)
+                        .font(.system(size: 16))
+                    if let recognized = message.imageOCRText, !recognized.isEmpty {
+                        Label("Текст на фото распознан", systemImage: "text.viewfinder")
+                            .font(.caption2.weight(.medium))
+                            .foregroundColor(.white.opacity(0.82))
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(12)
+                .frame(maxWidth: 620, alignment: .leading)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16))
             }
         }
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Спроси что-нибудь…", text: $draft, axis: .vertical)
-                .font(.system(size: 16))
-                .lineLimit(1...5)
-                .focused($inputFocused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.line, lineWidth: 0.8))
-                .disabled(aiHub.isGenerating)
-
-            Button {
-                if aiHub.isGenerating {
-                    aiHub.stop()
-                } else {
-                    send()
+        VStack(spacing: 9) {
+            if let image = selectedImage {
+                HStack(spacing: 10) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 58, height: 58)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Изображение прикреплено")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Theme.text)
+                        Text("Текст будет распознан на устройстве")
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                    }
+                    Spacer()
+                    Button {
+                        selectedImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundColor(Theme.muted)
+                    }
+                    .accessibilityLabel("Убрать изображение")
                 }
-            } label: {
-                Image(systemName: aiHub.isGenerating ? "stop.fill" : "arrow.up")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.accent, in: Circle())
+                .padding(9)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
             }
-            .disabled(!aiHub.isGenerating && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel(aiHub.isGenerating ? "Остановить ответ" : "Отправить")
+
+            HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("Выбрать из галереи", systemImage: "photo")
+                    }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button {
+                            showCamera = true
+                        } label: {
+                            Label("Сделать фото", systemImage: "camera")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                        .frame(width: 42, height: 44)
+                        .background(Theme.surface, in: Circle())
+                }
+                .disabled(aiHub.isGenerating || isPreparingImage)
+                .accessibilityLabel("Прикрепить изображение")
+
+                TextField("Спроси что-нибудь…", text: $draft, axis: .vertical)
+                    .font(.system(size: 16))
+                    .lineLimit(1...5)
+                    .focused($inputFocused)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.line, lineWidth: 0.8))
+                    .disabled(aiHub.isGenerating || isPreparingImage)
+
+                Menu {
+                    Button { responseMode = "normal" } label: {
+                        Label("Обычный ответ", systemImage: responseMode == "normal" ? "checkmark.circle.fill" : "text.alignleft")
+                    }
+                    Button { responseMode = "detailed" } label: {
+                        Label("Подробно", systemImage: responseMode == "detailed" ? "checkmark.circle.fill" : "text.alignjustified")
+                    }
+                    Button { responseMode = "steps" } label: {
+                        Label("По шагам", systemImage: responseMode == "steps" ? "checkmark.circle.fill" : "list.number")
+                    }
+                    if modelSupportsThinking {
+                        Button { responseMode = "think" } label: {
+                            Label("Тщательный анализ · Qwen3", systemImage: responseMode == "think" ? "checkmark.circle.fill" : "brain")
+                        }
+                    } else {
+                        Button {} label: {
+                            Label("Размышление доступно в Qwen3", systemImage: "brain")
+                        }
+                        .disabled(true)
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                        .frame(width: 38, height: 44)
+                }
+                .accessibilityLabel("Режим ответа")
+
+                Button {
+                    if aiHub.isGenerating {
+                        aiHub.stop()
+                    } else {
+                        send()
+                    }
+                } label: {
+                    Image(systemName: aiHub.isGenerating ? "stop.fill" : (isPreparingImage ? "ellipsis" : "arrow.up"))
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Theme.accent, in: Circle())
+                }
+                .disabled(!aiHub.isGenerating && (isPreparingImage || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedImage == nil)))
+                .accessibilityLabel(aiHub.isGenerating ? "Остановить ответ" : "Отправить")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -381,7 +603,7 @@ private struct AIChatConversationView: View {
 
     private func send() {
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !aiHub.isGenerating else { return }
+        guard (!question.isEmpty || selectedImage != nil), !aiHub.isGenerating, !isPreparingImage else { return }
         guard aiHub.isAIEnabled else {
             errorText = "Локальный ИИ выключен. Включи его в Настройках."
             return
@@ -391,50 +613,136 @@ private struct AIChatConversationView: View {
             return
         }
 
-        store.append(AIChatMessage(role: .user, content: question), to: chatID)
-        draft = ""
+        let attachedImage = selectedImage
+        let imageData = attachedImage.flatMap { optimizedImage($0).jpegData(compressionQuality: 0.68) }
+        let visibleQuestion = question.isEmpty ? "Помоги решить задание на изображении." : question
+        isPreparingImage = true
         inputFocused = false
 
-        let history = (store.chats.first(where: { $0.id == chatID })?.messages ?? [])
-            .dropLast()
-            .suffix(10)
-            .map { message in
-                "\(message.role == .user ? "Пользователь" : "Ассистент"): \(message.content)"
+        Task {
+            var recognizedText = ""
+            if let imageData {
+                do {
+                    recognizedText = try await recognizeText(from: imageData)
+                } catch {
+                    isPreparingImage = false
+                    errorText = "Не удалось распознать текст на изображении. Попробуй сделать более чёткое фото."
+                    return
+                }
+                guard !recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    isPreparingImage = false
+                    errorText = "На фото не удалось найти текст. Попробуй приблизить задание и сделать снимок при хорошем освещении."
+                    return
+                }
             }
-            .joined(separator: "\n\n")
 
-        let prompt = """
-        ИСТОРИЯ ДИАЛОГА:
-        \(history.isEmpty ? "Это начало разговора." : history)
+            let userMessage = AIChatMessage(
+                role: .user,
+                content: visibleQuestion,
+                imageData: imageData,
+                imageOCRText: recognizedText.isEmpty ? nil : recognizedText
+            )
+            store.append(userMessage, to: chatID)
+            selectedImage = nil
+            draft = ""
 
-        НОВОЕ СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:
-        \(question)
+            let history = (store.chats.first(where: { $0.id == chatID })?.messages ?? [])
+                .dropLast()
+                .suffix(10)
+                .map { message in
+                    let role = message.role == .user ? "Пользователь" : "Ассистент"
+                    let imageText = message.imageOCRText.map { "\nРаспознанный текст с изображения:\n\($0)" } ?? ""
+                    return "\(role): \(message.content)\(imageText)"
+                }
+                .joined(separator: "\n\n")
 
-        Ответь именно на последнее сообщение. Учитывай историю диалога, сохраняй контекст и не повторяй предыдущие ответы.
-        """
-        let system = """
-        Ты — универсальный локальный ИИ-помощник внутри приложения. Отвечай на русском языке, если пользователь не попросил другой язык.
-        Давай прямые, точные и полезные ответы. Всегда оформляй ответ в читаемом Markdown, а не сплошным длинным текстом.
+            let activeMode = modelSupportsThinking ? responseMode : (responseMode == "think" ? "detailed" : responseMode)
+            let thinkingDirective = modelSupportsThinking ? (activeMode == "think" ? "/think" : "/no_think") : ""
+            let imageContext = recognizedText.isEmpty ? "" : """
 
-        ПРАВИЛА СТРУКТУРЫ:
-        - Начинай с прямого ответа на вопрос.
-        - Если ответ состоит из нескольких смысловых частей, используй короткие заголовки второго уровня (##) и при необходимости подзаголовки (###).
-        - Перечисления и варианты оформляй маркированными списками; последовательность действий — нумерованным списком.
-        - Важные термины, выводы и значения выделяй **полужирным**.
-        - Для сравнений используй Markdown-таблицу, только если она действительно делает сравнение понятнее.
-        - Примеры программного кода оформляй fenced code blocks с указанием языка.
-        - Разбивай текст на короткие абзацы по 2–4 предложения.
-        - Не добавляй заголовки ради заголовков: для простого короткого ответа достаточно одного-двух аккуратных абзацев.
-        - Не оборачивай весь ответ в блок кода. Используй стандартный Markdown без HTML.
+            ТЕКСТ, РАСПОЗНАННЫЙ НА ФОТОГРАФИИ (Apple Vision, локально):
+            \(recognizedText)
 
-        Учитывай историю разговора и связывай новые вопросы с предыдущим контекстом. Если не знаешь ответа или данных недостаточно, честно скажи об этом. Не выдумывай факты и источники.
-        """
-        aiHub.runChat(systemPrompt: system, userPrompt: prompt) { result, error in
-            if let result = result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                store.append(AIChatMessage(role: .assistant, content: result), to: chatID)
-            } else if let error = error {
-                errorText = error
+            Используй этот текст как условие задания. Если в условии есть формулы или символы, которые распознаны неоднозначно, предупреди об этом и попроси уточнить. В текущем режиме доступен именно распознанный текст, а не визуальное понимание рисунков и графиков.
+            """
+            let prompt = """
+            ИСТОРИЯ ДИАЛОГА:
+            \(history.isEmpty ? "Это начало разговора." : history)
+
+            НОВОЕ СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:
+            \(visibleQuestion)
+            \(imageContext)
+
+            Ответь именно на последнее сообщение. Учитывай историю диалога, сохраняй контекст и не повторяй предыдущие ответы.
+            \(thinkingDirective)
+            """
+            let system = """
+            Ты — универсальный локальный ИИ-помощник внутри приложения. Отвечай на русском языке, если пользователь не попросил другой язык.
+            Давай прямые, точные и полезные ответы. Всегда оформляй ответ в читаемом Markdown, а не сплошным длинным текстом.
+
+            ПРАВИЛА СТРУКТУРЫ:
+            - Начинай с прямого ответа на вопрос.
+            - Если ответ состоит из нескольких смысловых частей, используй короткие заголовки второго уровня (##) и при необходимости подзаголовки (###).
+            - Перечисления и варианты оформляй маркированными списками; последовательность действий — нумерованным списком.
+            - Важные термины, выводы и значения выделяй **полужирным**.
+            - Для сравнений используй Markdown-таблицу, только если она действительно делает сравнение понятнее.
+            - Примеры программного кода оформляй fenced code blocks с указанием языка.
+            - Разбивай текст на короткие абзацы по 2–4 предложения.
+            - Не добавляй заголовки ради заголовков: для простого короткого ответа достаточно одного-двух аккуратных абзацев.
+            - Не оборачивай весь ответ в блок кода. Используй стандартный Markdown без HTML.
+
+            Учитывай историю разговора и связывай новые вопросы с предыдущим контекстом. Если не знаешь ответа или данных недостаточно, честно скажи об этом. Не выдумывай факты и источники.
+            """
+            let modeInstructions: String
+            switch activeMode {
+            case "detailed":
+                modeInstructions = "РЕЖИМ: ПОДРОБНО. Дай развёрнутое объяснение, важные нюансы и уместные примеры, но избегай повторов."
+            case "steps":
+                modeInstructions = "РЕЖИМ: ПО ШАГАМ. Разбей решение на последовательные этапы, поясни каждый шаг и отдельно выдели итог."
+            case "think":
+                modeInstructions = "РЕЖИМ: ТЩАТЕЛЬНЫЙ АНАЛИЗ QWEN3. Внимательно проверь логику, вычисления и возможные ошибки. Покажи пользователю понятное обоснование и ключевые шаги, но не выводи внутренние черновые рассуждения."
+            default:
+                modeInstructions = "РЕЖИМ: ОБЫЧНЫЙ. Отвечай естественно, достаточно кратко и по существу."
+            }
+            let configuredSystem = system + "\n\n" + modeInstructions
+
+            aiHub.runChat(systemPrompt: configuredSystem, userPrompt: prompt) { result, error in
+                isPreparingImage = false
+                if let result = result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let cleaned = result
+                        .replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    store.append(AIChatMessage(role: .assistant, content: cleaned.isEmpty ? result : cleaned), to: chatID)
+                } else if let error = error {
+                    errorText = error
+                }
             }
         }
+    }
+
+    private func optimizedImage(_ image: UIImage) -> UIImage {
+        let maxSide: CGFloat = 1600
+        let largestSide = max(image.size.width, image.size.height)
+        guard largestSide > maxSide, largestSide > 0 else { return image }
+        let scale = maxSide / largestSide
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        UIGraphicsBeginImageContextWithOptions(size, true, 1)
+        image.draw(in: CGRect(origin: .zero, size: size))
+        let resized = UIGraphicsGetImageFromCurrentImageContext() ?? image
+        UIGraphicsEndImageContext()
+        return resized
+    }
+
+    private func recognizeText(from data: Data) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(data: data, options: [:])
+            try handler.perform([request])
+            return (request.results ?? [])
+                .compactMap { $0.topCandidates(1).first?.string }
+                .joined(separator: "\n")
+        }.value
     }
 }
