@@ -358,6 +358,7 @@ struct NotebookEditorView: View {
     @State private var title = ""
     @State private var showAssistantInfo = false
     @State private var assistantTask = "summary"
+    @State private var assistantDisplayMode = "formatted"
     @State private var assistantResult = ""
     @State private var assistantError: String?
     @State private var paperStyle = "ruled"
@@ -453,10 +454,27 @@ struct NotebookEditorView: View {
                                                     .tint(Theme.accent)
                                             }
                         
-                                            TextEditor(text: $assistantResult)
-                                                .font(.body)
-                                                .padding(8)
-                                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                                            Picker("Отображение", selection: $assistantDisplayMode) {
+                                                Text("Просмотр").tag("formatted")
+                                                Text("Markdown").tag("source")
+                                            }
+                                            .pickerStyle(.segmented)
+
+                                            Group {
+                                                if assistantDisplayMode == "formatted" {
+                                                    ScrollView {
+                                                        NotebookMarkdownView(markdown: assistantResult)
+                                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                                            .padding(12)
+                                                    }
+                                                } else {
+                                                    TextEditor(text: $assistantResult)
+                                                        .font(.system(.body, design: .monospaced))
+                                                        .padding(8)
+                                                }
+                                            }
+                                            .frame(minHeight: 220, maxHeight: 360)
+                                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
                         
                                             if let assistantError = assistantError {
                                                 Text(assistantError)
