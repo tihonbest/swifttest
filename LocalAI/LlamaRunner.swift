@@ -208,6 +208,8 @@ public final class LlamaRunner {
 
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
+        // Penalize recently used tokens to reduce loops and repeated phrases.
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(96, 1.12, 0.0, 0.0))
         llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40))
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9, 1))
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.3))
@@ -248,11 +250,42 @@ public final class LlamaRunner {
             }
             generated += 1
 
+            // A small local model can occasionally enter a paragraph-level repetition loop.
+            // Stop only when a substantial trailing block is duplicated verbatim.
+            if let duplicateStart = repeatedSuffixStart(in: out) {
+                out = (out as NSString).substring(to: duplicateStart)
+                break
+            }
+
             let rc = withUnsafeMutablePointer(to: &tok) { p -> Int32 in
                 llama_decode(ctx, llama_batch_get_one(p, 1))
             }
             if rc != 0 { break }
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns the UTF-16 offset where the second copy of a repeated trailing block begins.
+    /// The minimum block length avoids stopping on ordinary repeated words or short phrases.
+    private func repeatedSuffixStart(in text: String) -> Int? {
+        let value = text as NSString
+        guard value.length >= 240 else { return nil }
+
+        let largestCandidate = min(700, value.length / 2)
+        guard largestCandidate >= 120 else { return nil }
+
+        for length in stride(from: largestCandidate, through: 120, by: -1) {
+            let firstRange = NSRange(location: value.length - (length * 2), length: length)
+            let secondRange = NSRange(location: value.length - length, length: length)
+            let first = value.substring(with: firstRange)
+            let second = value.substring(with: secondRange)
+
+            guard first == second else { continue }
+            guard first.contains("\\n") || first.contains(".") || first.contains("!") || first.contains("?") else {
+                continue
+            }
+            return secondRange.location
+        }
+        return nil
     }
 }
