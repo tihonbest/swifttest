@@ -3688,6 +3688,7 @@ struct SettingsView: View {
     @ObservedObject private var llmStore = LLMModelStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
     @Environment(\.presentationMode) private var presentation
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @AppStorage("modelID") private var modelID = "base"
     @AppStorage("llmModelID") private var llmModelID = "qwen25-0.5b"
@@ -3755,6 +3756,11 @@ struct SettingsView: View {
                     settingsLink("Запись", detail: "Микрофон, поведение и сохранение", icon: "mic") {
                         Form { recordSection }
                     }
+                    if horizontalSizeClass == .regular {
+                        settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
+                            Form { notebookSection }
+                        }
+                    }
                     settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
                         Form { appearanceSection }
                     }
@@ -3816,6 +3822,57 @@ struct SettingsView: View {
             } label: {
                 Label("Показать приветствие", systemImage: "sparkles")
                     .foregroundColor(Theme.accent)
+            }
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // Настройки рукописных конспектов (iPad)
+
+    @AppStorage("notebookDefaultPaperStyle") private var notebookDefaultPaperStyle = "ruled"
+    @AppStorage("notebookRecognitionMode") private var notebookRecognitionMode = "auto"
+    @AppStorage("notebookAssistantTask") private var notebookAssistantTask = "summary"
+    @AppStorage("notebookAIDetail") private var notebookAIDetail = "balanced"
+    @AppStorage("notebookAIIncludeDefinitions") private var notebookAIIncludeDefinitions = true
+    @AppStorage("notebookAIIncludeExamples") private var notebookAIIncludeExamples = true
+
+    private var notebookSection: some View {
+        Group {
+            Section(header: Text("Новые страницы"),
+                    footer: Text("Шаблон применяется к новым конспектам. У существующих страниц оформление не изменится.")) {
+                Picker("Шаблон листа", selection: $notebookDefaultPaperStyle) {
+                    Text("В линейку").tag("ruled")
+                    Text("В клетку").tag("grid")
+                    Text("В точку").tag("dots")
+                    Text("Миллиметровка").tag("millimeter")
+                    Text("Чистый лист").tag("blank")
+                }
+            }
+            Section(header: Text("Распознавание рукописи"),
+                    footer: Text("Язык можно изменить и непосредственно в редакторе страницы.")) {
+                Picker("Язык по умолчанию", selection: $notebookRecognitionMode) {
+                    Text("Авто").tag("auto")
+                    Text("Русский").tag("ru")
+                    Text("English").tag("en")
+                    Text("Русский + English").tag("mixed")
+                }
+            }
+            Section(header: Text("ИИ-помощник"),
+                    footer: Text("Параметры применяются к новым запросам ИИ и не меняют уже созданные результаты.")) {
+                Picker("Задача при открытии", selection: $notebookAssistantTask) {
+                    Text("Краткий конспект").tag("summary")
+                    Text("Объяснить проще").tag("explain")
+                    Text("Ключевые понятия").tag("concepts")
+                    Text("Карточки для повторения").tag("cards")
+                    Text("Вопросы для проверки").tag("questions")
+                }
+                Picker("Подробность конспекта", selection: $notebookAIDetail) {
+                    Text("Кратко").tag("concise")
+                    Text("Сбалансированно").tag("balanced")
+                    Text("Подробно").tag("detailed")
+                }
+                Toggle("Добавлять определения терминов", isOn: $notebookAIIncludeDefinitions)
+                Toggle("Добавлять примеры из материала", isOn: $notebookAIIncludeExamples)
             }
         }
         .listRowBackground(Theme.surface)
@@ -4191,14 +4248,30 @@ struct FirstLaunchOnboardingView: View {
     @State private var appeared = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private let pages: [OnboardingPage] = [
-        OnboardingPage(eyebrow: "ТИХОЕ МЕСТО ДЛЯ ВАЖНОГО", title: "Привет! Это твоя студия лекций.", detail: "Записывай занятия, превращай речь в текст и возвращайся к главным мыслям — всё в одном приложении.", symbol: "waveform", bullets: ["Записи хранятся на устройстве", "Интерфейс подстраивается под iPhone и iPad"]),
-        OnboardingPage(eyebrow: "ШАГ 01 · ЗАПИСЬ", title: "Сохраняй объяснения.", detail: "Начни запись перед лекцией. Приложение покажет, что микрофон работает, а готовая запись появится в библиотеке.", symbol: "record.circle", bullets: ["Запись можно остановить в любой момент", "Длинные занятия сохраняются частями"]),
-        OnboardingPage(eyebrow: "ШАГ 02 · РАСШИФРОВКА", title: "Речь становится текстом.", detail: "Whisper распознаёт сказанное и помогает быстро найти нужный фрагмент занятия.", symbol: "text.alignleft", bullets: ["Выбирай подходящую модель", "Можно указать язык или включить автоопределение"]),
-        OnboardingPage(eyebrow: "ШАГ 03 · ЛОКАЛЬНЫЙ ИИ", title: "Выделяй главное.", detail: "Локальный ИИ может подготовить краткое резюме и помочь собрать задачи по материалу.", symbol: "sparkles", bullets: ["Модель выбирается в настройках", "Работа локальной модели зависит от памяти устройства"]),
-        OnboardingPage(eyebrow: "ШАГ 04 · БИБЛИОТЕКА", title: "Порядок в материалах.", detail: "Возвращайся к сохранённым занятиям, ищи нужное и настраивай порядок списка под себя.", symbol: "books.vertical", bullets: ["Поиск по записям и тексту", "Избранное и несколько вариантов сортировки"]),
-        OnboardingPage(eyebrow: "ШАГ 05 · ТВОЙ СТИЛЬ", title: "Настрой всё под себя.", detail: "Выбери тему, цвет акцента, размер текста и компактность списка. На iPad будет больше пространства для работы.", symbol: "slider.horizontal.3", bullets: ["Светлая, тёмная или системная тема", "Параметры можно изменить позже"])
-    ]
+    private var pages: [OnboardingPage] {
+        var common = [
+            OnboardingPage(eyebrow: "LECTURE AI", title: "Важные мысли — в одном месте.", detail: "Записывай занятия, получай расшифровку и превращай материал в понятные заметки. Всё хранится локально на устройстве.", symbol: "waveform", bullets: ["Записи и тексты остаются на устройстве", "Интерфейс адаптируется к размеру экрана"]),
+            OnboardingPage(eyebrow: "01 · ЗАПИСЬ", title: "Сосредоточься на занятии.", detail: "Запускай запись одним нажатием. Приложение сохранит аудио, а длинные занятия сможет обрабатывать частями.", symbol: "record.circle", bullets: ["Запись можно остановить в любой момент", "Есть режим расшифровки на лету"]),
+            OnboardingPage(eyebrow: "02 · РАСШИФРОВКА", title: "Речь становится доступным текстом.", detail: "Whisper распознаёт речь прямо на устройстве. Ищи по тексту и быстро возвращайся к нужным фрагментам.", symbol: "text.alignleft", bullets: ["Выбор модели и языка", "Автоматическое распознавание или ручной запуск"]),
+            OnboardingPage(eyebrow: "03 · ЛОКАЛЬНЫЙ ИИ", title: "Из материала — в результат.", detail: "Создавай резюме, списки задач, учебные конспекты и карточки. Локальная модель обрабатывает запросы на устройстве.", symbol: "sparkles", bullets: ["Несколько режимов работы", "Настраиваемая подробность и структура"]),
+            OnboardingPage(eyebrow: "04 · БИБЛИОТЕКА", title: "Все занятия под рукой.", detail: "Собирай библиотеку записей, используй поиск, избранное и сортировку, чтобы не терять важное.", symbol: "books.vertical", bullets: ["Поиск по названию и расшифровкам", "Быстрый доступ к сохранённым материалам"]),
+            OnboardingPage(eyebrow: "05 · ТВОЁ ПРОСТРАНСТВО", title: "Настрой приложение под себя.", detail: "Выбирай оформление, цвет акцента, размер текста и поведение записи. Основные параметры можно изменить позже.", symbol: "slider.horizontal.3", bullets: ["Светлая, тёмная или системная тема", "Настройки не затрагивают сохранённые записи"])
+        ]
+        if horizontalSizeClass == .regular {
+            common.insert(
+                OnboardingPage(eyebrow: "06 · APPLE PENCIL", title: "Пиши и рисуй прямо на iPad.", detail: "Создавай рукописные конспекты, переключай шаблоны страниц и сохраняй записи пера в отдельных блокнотах.", symbol: "pencil.tip.crop.circle", bullets: ["Листы в линейку, клетку, точку и другие шаблоны", "Рукописные страницы сохраняются автоматически"]),
+                at: 5
+            )
+            common.insert(
+                OnboardingPage(eyebrow: "07 · ТЕКСТ И PDF", title: "От рукописи — к готовому документу.", detail: "Распознавай рукописный текст, исправляй результат, используй ИИ-помощника и экспортируй многостраничный PDF.", symbol: "doc.richtext", bullets: ["Распознавание на устройстве", "PDF можно отправить или сохранить в Файлы"]),
+                at: 6
+            )
+            common.append(
+                OnboardingPage(eyebrow: "08 · НАСТРОЙКИ КОНСПЕКТОВ", title: "Управляй своим способом учиться.", detail: "Задай шаблон новых страниц, язык распознавания и формат работы ИИ. Настройки конспектов находятся в отдельном разделе.", symbol: "slider.horizontal.3", bullets: ["Параметры по умолчанию для новых страниц", "Подробность, определения и примеры в ИИ-конспектах"])
+            )
+        }
+        return common
+    }
 
     private var current: OnboardingPage { pages[min(step, pages.count - 1)] }
 
@@ -4312,7 +4385,7 @@ struct FirstLaunchOnboardingView: View {
                     }
                     .padding(.bottom, max(proxy.safeAreaInsets.bottom == 0 ? 22 : 14, 14))
                 }
-                .frame(maxWidth: 760)
+                .frame(maxWidth: horizontalSizeClass == .regular ? 900 : 760)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .onAppear {
