@@ -167,6 +167,7 @@ struct StudyLibraryView: View {
     }
 
     private func relatedLinks(for item: StudyLibraryItem) -> [StudyLibraryRelatedLink] {
+        guard item.sourceID == nil || item.sourceID == item.id else { return [] }
         let sourceID = item.sourceID ?? item.id
         return items
             .filter { $0.id != item.id && $0.sourceID == sourceID }
