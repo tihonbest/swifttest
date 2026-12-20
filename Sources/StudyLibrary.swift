@@ -76,7 +76,13 @@ private struct StudyLibraryItem: Identifiable {
     }
 }
 
-private struct StudyLibraryGroup: Identifiable {\n    let subject: String\n    let items: [StudyLibraryItem]\n    var id: String { subject }\n}\n\nprivate struct StudyLibraryEditRoute: Identifiable {
+private struct StudyLibraryGroup: Identifiable {
+    let subject: String
+    let items: [StudyLibraryItem]
+    var id: String { subject }
+}
+
+private struct StudyLibraryEditRoute: Identifiable {
     let item: StudyLibraryItem
     var id: String { item.id }
 }
