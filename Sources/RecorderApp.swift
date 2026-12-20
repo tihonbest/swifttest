@@ -5,6 +5,15 @@ import UserNotifications
 import LocalAuthentication
 import WhisperBridge
 
+private struct SoftPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
 private struct CompatibleScrollContentBackground: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -227,8 +236,6 @@ enum Fmt {
         ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
 }
-
-// MARK: - Данные записи
 
 // MARK: - Данные записи
 
@@ -666,7 +673,7 @@ final class Capture {
 
     func start() throws {
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try s.setActive(true)
         try q.sync { try openPart() }
         try startEngine()
@@ -2619,7 +2626,7 @@ struct RecorderView: View {
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SoftPressStyle())
     }
 
     private var recordButton: some View {
@@ -2636,7 +2643,7 @@ struct RecorderView: View {
                     .foregroundColor(.white)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SoftPressStyle())
         .disabled(r.busy || r.finishing)
         .opacity(r.busy || r.finishing ? 0.4 : 1)
         .padding(.bottom, 16)
