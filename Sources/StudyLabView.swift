@@ -63,6 +63,13 @@ private struct StudyLabSource: Identifiable {
 
 struct StudyLabView: View {
     let recordings: [Rec]
+    private let initialSourceID: String?
+
+    init(recordings: [Rec], initialSourceID: String? = nil) {
+        self.recordings = recordings
+        self.initialSourceID = initialSourceID
+        _selectedSourceID = State(initialValue: initialSourceID ?? "")
+    }
 
     @ObservedObject private var notebooks = NotebookStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
