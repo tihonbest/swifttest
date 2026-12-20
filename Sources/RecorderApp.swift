@@ -2385,7 +2385,7 @@ struct RecorderView: View {
                             Button {
                                 showNotebooks = true
                             } label: {
-                                Image(systemName: "notebook")
+                                Image(systemName: "book.closed")
                             }
                             .accessibilityLabel("Конспекты")
                         }
