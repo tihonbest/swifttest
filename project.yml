@@ -2,7 +2,7 @@ name: Demo
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.4"
 
 packages:
   whisper:
