@@ -35,7 +35,7 @@ private enum StudyReviewParser {
             return []
         }
 
-        return blocks.compactMap { block in
+        return blocks.enumerated().compactMap { blockIndex, block in
             var questionLines: [String] = []
             var answerLines: [String] = []
             var activeField: String?
@@ -63,7 +63,7 @@ private enum StudyReviewParser {
             let answer = clean(answerLines.joined(separator: "\n"))
             guard !question.isEmpty, !answer.isEmpty else { return nil }
             return StudyReviewCard(
-                index: blocks.firstIndex(where: { $0 == block }) ?? 0,
+                index: blockIndex,
                 question: question,
                 answer: answer
             )
@@ -496,6 +496,7 @@ struct StudyLabView: View {
     @State private var generatedMarkdown = ""
     @State private var generatedSourceTitle = ""
     @State private var generatedSourceID: String?
+    @State private var generatedArtifactID: UUID?
     @State private var errorText: String?
     @State private var savedItemToDelete: StudyLabArtifact?
     @State private var reviewArtifact: StudyLabArtifact?
@@ -778,13 +779,16 @@ struct StudyLabView: View {
                 Button {
                     guard let source = selectedSource else { return }
                     let title = generatedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    saved.save(StudyLabArtifact(
+                    let artifact = StudyLabArtifact(
+                        id: generatedArtifactID ?? UUID(),
                         title: title.isEmpty ? "\(source.title) · \(kindTitle)" : title,
                         sourceTitle: generatedSourceTitle.isEmpty ? source.title : generatedSourceTitle,
                         kind: selectedKind,
                         markdown: generatedMarkdown,
                         sourceID: generatedSourceID
-                    ))
+                    )
+                    generatedArtifactID = artifact.id
+                    saved.save(artifact)
                 } label: {
                     Label("Сохранить в лаборатории", systemImage: "bookmark")
                 }
@@ -829,6 +833,7 @@ struct StudyLabView: View {
                     selectedKind = item.kind
                     generatedMarkdown = item.markdown
                     generatedSourceID = item.sourceID
+                    generatedArtifactID = item.id
                 } label: {
                     HStack(spacing: 11) {
                         Image(systemName: iconForKind(item.kind))
@@ -883,12 +888,14 @@ struct StudyLabView: View {
         let fallbackSource = selectedSource?.title ?? "Учебный материал"
         let title = generatedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let artifact = StudyLabArtifact(
+            id: generatedArtifactID ?? UUID(),
             title: title.isEmpty ? "\(fallbackSource) · Карточки" : title,
             sourceTitle: generatedSourceTitle.isEmpty ? fallbackSource : generatedSourceTitle,
             kind: "cards",
             markdown: generatedMarkdown,
             sourceID: generatedSourceID
         )
+        generatedArtifactID = artifact.id
         saved.save(artifact)
         reviewArtifact = artifact
     }
@@ -905,6 +912,7 @@ struct StudyLabView: View {
         generatedTitle = ""
         generatedSourceTitle = source.title
         generatedSourceID = source.id
+        generatedArtifactID = nil
 
         let instruction: String
         switch selectedKind {
