@@ -651,63 +651,112 @@ enum WavTools {
         AVLinearPCMIsBigEndianKey: false
     ]
 
-    // Чинит заголовок WAV, если приложение закрылось посреди записи
-    static func repair(_ url: URL) {
-        guard let h = try? FileHandle(forUpdating: url) else { return }
-        defer { try? h.close() }
-        let total = Int((try? h.seekToEnd()) ?? 0)
-        guard total > 44 else { return }
-        try? h.seek(toOffset: 0)
-        guard let head = try? h.read(upToCount: 512), head.count >= 44 else { return }
-        var off = 12
-        var dataPos = -1
-        var dataSize = 0
-        while off + 8 <= head.count {
-            let tag = String(decoding: head[off..<(off + 4)], as: UTF8.self)
-            let size = Int(head[off + 4]) | (Int(head[off + 5]) << 8) | (Int(head[off + 6]) << 16) | (Int(head[off + 7]) << 24)
+    // Repairs a truncated WAV header. Invalid or unreadable parts fail loudly:
+    // silently skipping one part would produce a plausible but incomplete recording.
+    static func repair(_ url: URL) throws {
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+
+        let total = Int(try handle.seekToEnd())
+        guard total >= 44 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Аудиочасть слишком мала для корректного WAV-файла."])
+        }
+
+        try handle.seek(toOffset: 0)
+        let header = try handle.read(upToCount: 512) ?? Data()
+        guard header.count >= 44 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать заголовок WAV."])
+        }
+
+        var offset = 12
+        var dataPosition: Int?
+        while offset + 8 <= header.count {
+            let tag = String(decoding: header[offset..<(offset + 4)], as: UTF8.self)
+            let rawSize = UInt32(header[offset + 4])
+                | (UInt32(header[offset + 5]) << 8)
+                | (UInt32(header[offset + 6]) << 16)
+                | (UInt32(header[offset + 7]) << 24)
+            let chunkSize = Int(rawSize)
             if tag == "data" {
-                dataPos = off
-                dataSize = size
+                dataPosition = offset
                 break
             }
-            off += 8 + size + (size & 1)
+            let next = offset + 8 + chunkSize + (chunkSize & 1)
+            guard next > offset, next <= header.count else {
+                throw NSError(domain: "RecorderApp.WAV", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "Структура WAV повреждена до аудиоданных."])
+            }
+            offset = next
         }
-        guard dataPos >= 0 else { return }
-        let real = total - (dataPos + 8)
-        if dataSize == real { return }
-        func le(_ v: Int) -> Data {
-            var x = UInt32(truncatingIfNeeded: v)
-            return Data(bytes: &x, count: 4)
+
+        guard let dataPosition else {
+            throw NSError(domain: "RecorderApp.WAV", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "В WAV-файле не найден аудиоблок."])
         }
-        try? h.seek(toOffset: UInt64(dataPos + 4))
-        try? h.write(contentsOf: le(real))
-        try? h.seek(toOffset: 4)
-        try? h.write(contentsOf: le(total - 8))
+
+        let actualDataSize = total - (dataPosition + 8)
+        guard actualDataSize >= 0 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: "Некорректная длина аудиоблока WAV."])
+        }
+        let declaredDataSize = Int(header[dataPosition + 4])
+            | (Int(header[dataPosition + 5]) << 8)
+            | (Int(header[dataPosition + 6]) << 16)
+            | (Int(header[dataPosition + 7]) << 24)
+        if declaredDataSize == actualDataSize { return }
+
+        func littleEndian(_ value: Int) -> Data {
+            var number = UInt32(clamping: value)
+            return withUnsafeBytes(of: &number) { Data($0) }
+        }
+
+        try handle.seek(toOffset: UInt64(dataPosition + 4))
+        try handle.write(contentsOf: littleEndian(actualDataSize))
+        try handle.seek(toOffset: 4)
+        try handle.write(contentsOf: littleEndian(total - 8))
     }
 
-    // Склеивает части записи в один WAV
+    // Merges every part or fails. A partial merge is never reported as complete.
     static func merge(_ parts: [URL], into out: URL) throws {
-        try? FileManager.default.removeItem(at: out)
-        let outFile = try AVAudioFile(forWriting: out, settings: settings)
-        for p in parts {
-            repair(p)
-            guard let f = try? AVAudioFile(forReading: p) else { continue }
-            guard f.processingFormat.sampleRate == 16000, f.processingFormat.channelCount == 1 else { continue }
-            guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 16000 * 30) else { continue }
-            var finished = false
-            while !finished && f.framePosition < f.length {
+        guard !parts.isEmpty else {
+            throw NSError(domain: "RecorderApp.WAV", code: 6,
+                          userInfo: [NSLocalizedDescriptionKey: "Нет аудиочастей для объединения."])
+        }
+        if FileManager.default.fileExists(atPath: out.path) {
+            try FileManager.default.removeItem(at: out)
+        }
+        let output = try AVAudioFile(forWriting: out, settings: settings)
+
+        for part in parts {
+            try repair(part)
+            let input = try AVAudioFile(forReading: part)
+            guard input.processingFormat.sampleRate == 16000,
+                  input.processingFormat.channelCount == 1 else {
+                throw NSError(domain: "RecorderApp.WAV", code: 7,
+                              userInfo: [NSLocalizedDescriptionKey: "Аудиочасть имеет неподдерживаемый формат."])
+            }
+            guard let buffer = AVAudioPCMBuffer(
+                pcmFormat: input.processingFormat,
+                frameCapacity: 16000 * 30
+            ) else {
+                throw NSError(domain: "RecorderApp.WAV", code: 8,
+                              userInfo: [NSLocalizedDescriptionKey: "Не удалось подготовить буфер для объединения аудио."])
+            }
+
+            while input.framePosition < input.length {
                 try autoreleasepool {
-                    try f.read(into: buf)
-                    if buf.frameLength == 0 {
-                        finished = true
-                        return
-                    }
-                    try outFile.write(from: buf)
+                    try input.read(into: buffer)
+                    guard buffer.frameLength > 0 else { return }
+                    try output.write(from: buffer)
                 }
             }
         }
-        if outFile.length == 0 {
-            throw NSError(domain: "wav", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось склеить части"])
+
+        guard output.length > 0 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 9,
+                          userInfo: [NSLocalizedDescriptionKey: "Объединённая запись оказалась пустой."])
         }
     }
 }
@@ -1304,7 +1353,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = true
             if parts.count == 1 {
-                WavTools.repair(parts[0])
+                do { try WavTools.repair(parts[0]) } catch { ok = false }
                 try? FileManager.default.removeItem(at: dest)
                 do {
                     try FileManager.default.moveItem(at: parts[0], to: dest)
