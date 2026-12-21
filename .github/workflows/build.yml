@@ -1,4 +1,11 @@
 name: Build IPA
+
+# Keep only the newest build for a branch. Rapid beta commits should not
+# leave a long queue of obsolete IPA builds ahead of the current source.
+concurrency:
+  group: recorderapp-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
   workflow_dispatch:
