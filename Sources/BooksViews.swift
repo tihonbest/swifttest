@@ -228,8 +228,11 @@ final class BooksLibraryStore: ObservableObject {
         do {
             let data = try Data(contentsOf: metadataURL)
             let decoded = try JSONDecoder().decode([LibraryBook].self, from: data)
-            books = decoded.filter { fileManager.fileExists(atPath: fileURL(for: $0).path) }
+            books = decoded
             metadataLoadFailed = false
+            if decoded.contains(where: { !fileManager.fileExists(atPath: fileURL(for: $0).path) }) {
+                errorMessage = "Для некоторых книг не найден PDF-файл. Записи каталога сохранены, чтобы не потерять названия и закладки."
+            }
         } catch {
             // Never interpret a damaged index as an empty library: a later save
             // could otherwise overwrite the only remaining catalogue of books.
