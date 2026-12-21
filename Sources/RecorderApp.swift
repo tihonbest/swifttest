@@ -4400,7 +4400,7 @@ struct SettingsView: View {
 
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        return "Версия \(v)"
+        return v == "2.0.0" ? "Версия \(v) · Beta" : "Версия \(v)"
     }
 
     var body: some View {
