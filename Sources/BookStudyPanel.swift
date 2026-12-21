@@ -16,6 +16,7 @@ struct BookStudyEntry: Codable, Identifiable {
 final class BookStudyStore: ObservableObject {
     static let shared = BookStudyStore()
     @Published private(set) var entries: [String: [BookStudyEntry]] = [:]
+    @Published var storageError: String?
 
     private var fileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -52,9 +53,9 @@ final class BookStudyStore: ObservableObject {
         do {
             let data = try JSONEncoder().encode(entries)
             try data.write(to: fileURL, options: .atomic)
+            storageError = nil
         } catch {
-            // Existing notes remain in memory; the panel reports persistence errors
-            // through the next save attempt rather than silently deleting user data.
+            storageError = "Не удалось сохранить заметки к книге. Проверь свободное место и доступ к хранилищу."
         }
     }
 }
@@ -112,6 +113,9 @@ struct BookStudyPanel: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .onChange(of: store.storageError) { value in
+            if let value { errorText = value }
+        }
     }
 
     private var pageContext: some View {
