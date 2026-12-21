@@ -3075,9 +3075,11 @@ struct RecorderView: View {
      @State private var query = ""
     @AppStorage("compactRows") private var compactRows = false
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
+    @AppStorage("booksReaderLayout") private var booksReaderLayout = 0
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
+    @State private var showBooks = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
@@ -3220,6 +3222,13 @@ struct RecorderView: View {
                         }
                         .accessibilityLabel("ИИ")
 
+                        Button {
+                            showBooks = true
+                        } label: {
+                            Image(systemName: "books.vertical")
+                        }
+                        .accessibilityLabel("Книги")
+
                         if horizontalSizeClass == .regular {
                             Button {
                                 showNotebooks = true
@@ -3249,6 +3258,9 @@ struct RecorderView: View {
         }
         .sheet(isPresented: $showNotebooks) {
             NotebookLibraryView()
+        }
+        .sheet(isPresented: $showBooks) {
+            BooksLibraryView()
         }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
@@ -4407,6 +4419,21 @@ struct SettingsView: View {
                     }
                     settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
                         Form { notebookSection }
+                    }
+                    settingsLink("Книги и чтение", detail: "Библиотека PDF и режим отображения страниц", icon: "books.vertical") {
+                        Form {
+                            Section(header: Text("Читалка")) {
+                                Picker("Режим страниц", selection: $booksReaderLayout) {
+                                    Text("Непрерывная прокрутка").tag(0)
+                                    Text("Перелистывание страниц").tag(1)
+                                    Text("Разворот из двух страниц").tag(2)
+                                }
+                                .pickerStyle(.inline)
+                                Text("Режим перелистывания использует системную анимацию PDFKit. Разворот удобен при чтении на iPad в альбомной ориентации.")
+                                    .font(.footnote)
+                                    .foregroundColor(Theme.muted)
+                            }
+                        }
                     }
                     settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
                         Form { appearanceSection }
