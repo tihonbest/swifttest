@@ -62,11 +62,11 @@ struct RootView: View {
 
     private var selectedAccent: Color {
         switch accentColor {
-        case 1: return Color(uiColor: Theme.ui(0x2563EB, 0x60A5FA))
-        case 2: return Color(uiColor: Theme.ui(0x16845B, 0x4ADE80))
-        case 3: return Color(uiColor: Theme.ui(0x7C3AED, 0xA78BFA))
-        case 4: return Color(uiColor: Theme.ui(0xD97706, 0xFBBF24))
-        default: return Color(uiColor: Theme.ui(0xC2185B, 0xF06292))
+        case 1: return Color(uiColor: Theme.ui(0x78836A, 0xA6B18F))
+        case 2: return Color(uiColor: Theme.ui(0x945B57, 0xC88C83))
+        case 3: return Color(uiColor: Theme.ui(0xB58A45, 0xD5AE69))
+        case 4: return Color(uiColor: Theme.ui(0x647782, 0x9AAEB8))
+        default: return Color(uiColor: Theme.ui(0xB9784F, 0xD99A70))
         }
     }
 
@@ -207,6 +207,8 @@ private struct ProfileNameView: View {
 // MARK: - Тема и форматы
 
 enum Theme {
+    // Semantic palette for the Warm Editorial design system.
+    // Keep every screen on these shared tokens instead of defining local colors.
     static func ui(_ light: UInt32, _ dark: UInt32) -> UIColor {
         UIColor { (trait: UITraitCollection) -> UIColor in
             let v = trait.userInterfaceStyle == .dark ? dark : light
@@ -217,27 +219,30 @@ enum Theme {
         }
     }
 
-    static let uiBg = ui(0xFAF6F0, 0x1C1917)
-    static let uiText = ui(0x2B2623, 0xF1EBE4)
+    // Paper-like light surfaces and a warm charcoal dark appearance.
+    static let uiBg = ui(0xF7F1E8, 0x191613)
+    static let uiText = ui(0x302820, 0xF3EADF)
 
     static let bg = Color(uiColor: uiBg)
-    static let surface = Color(uiColor: ui(0xFFFFFF, 0x26211F))
-    static let text = Color(uiColor: uiText)
-    static let muted = Color(uiColor: ui(0x7A706A, 0xA39A92))
-    static let line = Color(uiColor: ui(0xE8DFD4, 0x3A3330))
-    // Цвет акцента можно менять в настройках без перезапуска приложения.
+    static let surface = Color(ui(0xFFFCF6, 0x25201B))
+    static let text = Color(ui: uiText)
+    static let muted = Color(uiColor: ui(0x81766B, 0xADA094))
+    static let line = Color(uiColor: ui(0xE7DCCD, 0x40372F))
+    static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x302821))
+
+    // Accent choices stay within the editorial palette and remain legible in both appearances.
     static var accent: Color {
         switch UserDefaults.standard.integer(forKey: "accentColor") {
-        case 1: return Color(uiColor: ui(0x2563EB, 0x60A5FA)) // Синий
-        case 2: return Color(uiColor: ui(0x16845B, 0x4ADE80)) // Зелёный
-        case 3: return Color(uiColor: ui(0x7C3AED, 0xA78BFA)) // Фиолетовый
-        case 4: return Color(uiColor: ui(0xD97706, 0xFBBF24)) // Янтарный
-        default: return Color(uiColor: ui(0xC2185B, 0xF06292)) // Розовый
+        case 1: return Color(uiColor: ui(0x78836A, 0xA6B18F)) // Olive
+        case 2: return Color(uiColor: ui(0x945B57, 0xC88C83)) // Muted burgundy
+        case 3: return Color(uiColor: ui(0xB58A45, 0xD5AE69)) // Ochre
+        case 4: return Color(uiColor: ui(0x647782, 0x9AAEB8)) // Slate
+        default: return Color(uiColor: ui(0xB9784F, 0xD99A70)) // Terracotta
         }
     }
     static var accentSoft: Color { accent.opacity(0.14) }
 
-    // PT Serif подключается при сборке; если файлов нет, берётся системный шрифт с засечками
+    // PT Serif is bundled with the app; fall back gracefully if a font file is unavailable.
     static let hasPT: Bool = UIFont.familyNames.contains("PT Serif")
 
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
@@ -4848,11 +4853,11 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Picker("Цвет акцента", selection: $accentColor) {
-                Text("Розовый").tag(0)
-                Text("Синий").tag(1)
-                Text("Зелёный").tag(2)
-                Text("Фиолетовый").tag(3)
-                Text("Янтарный").tag(4)
+                Text("Терракотовый").tag(0)
+                Text("Оливковый").tag(1)
+                Text("Бордовый").tag(2)
+                Text("Охра").tag(3)
+                Text("Серо-голубой").tag(4)
             }
             .pickerStyle(.menu)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
