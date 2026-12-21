@@ -225,7 +225,7 @@ enum Theme {
 
     static let bg = Color(uiColor: uiBg)
     static let surface = Color(ui(0xFFFCF6, 0x25201B))
-    static let text = Color(ui: uiText)
+    static let text = Color(uiColor: uiText)
     static let muted = Color(uiColor: ui(0x81766B, 0xADA094))
     static let line = Color(uiColor: ui(0xE7DCCD, 0x40372F))
     static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x302821))
