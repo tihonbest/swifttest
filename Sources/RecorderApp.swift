@@ -730,6 +730,8 @@ final class Capture {
 
     var onLevel: ((Float, Double) -> Void)?
     var onChunk: (([Float], Double) -> Void)?
+    var onError: ((String) -> Void)?
+    private var didReportStorageError = false
 
     private var configObserver: NSObjectProtocol?
 
@@ -801,8 +803,15 @@ final class Capture {
         let n = Int(out.frameLength)
         guard let ch = out.floatChannelData?[0] else { return }
 
-        if let f = file {
-            try? f.write(from: out)
+        guard let f = file else {
+            reportStorageError("Не удалось открыть следующий аудиофайл.")
+            return
+        }
+        do {
+            try f.write(from: out)
+        } catch {
+            reportStorageError("Не удалось сохранить аудио: \\(error.localizedDescription)")
+            return
         }
         framesInPart += n
         totalFrames += n
@@ -828,7 +837,19 @@ final class Capture {
         }
 
         if framesInPart >= partFrames {
-            try? openPart()
+            do {
+                try openPart()
+            } catch {
+                reportStorageError("Не удалось создать следующую часть записи: \\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func reportStorageError(_ message: String) {
+        guard !didReportStorageError else { return }
+        didReportStorageError = true
+        DispatchQueue.main.async { [weak self] in
+            self?.onError?(message)
         }
     }
 
@@ -1156,6 +1177,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         cap.onChunk = { [weak self] samples, start in
             DispatchQueue.main.async { self?.enqueueLive(samples, start) }
+        }
+        cap.onError = { [weak self] message in
+            guard let self, self.isRecording else { return }
+            self.stopSession()
+            self.status = "Запись остановлена: ошибка сохранения аудио. \\(message)"
         }
         do {
             try cap.start()
