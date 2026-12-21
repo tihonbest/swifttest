@@ -1353,9 +1353,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = true
             if parts.count == 1 {
-                do { try WavTools.repair(parts[0]) } catch { ok = false }
-                try? FileManager.default.removeItem(at: dest)
                 do {
+                    try WavTools.repair(parts[0])
+                    if FileManager.default.fileExists(atPath: dest.path) {
+                        try FileManager.default.removeItem(at: dest)
+                    }
                     try FileManager.default.moveItem(at: parts[0], to: dest)
                 } catch {
                     ok = false
