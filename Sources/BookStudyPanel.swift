@@ -43,6 +43,11 @@ final class BookStudyStore: ObservableObject {
         persist()
     }
 
+    func removeAll(for bookID: UUID) {
+        entries.removeValue(forKey: bookID.uuidString)
+        persist()
+    }
+
     private func persist() {
         do {
             let data = try JSONEncoder().encode(entries)
