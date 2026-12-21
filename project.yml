@@ -35,8 +35,8 @@ targets:
       properties:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
-        CFBundleShortVersionString: "1.2.13"
-        CFBundleVersion: "35"
+        CFBundleShortVersionString: "1.2.14"
+        CFBundleVersion: "36"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
