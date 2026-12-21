@@ -745,10 +745,14 @@ enum WavTools {
                               userInfo: [NSLocalizedDescriptionKey: "Не удалось подготовить буфер для объединения аудио."])
             }
 
-            while input.framePosition < input.length {
+            var finishedReading = false
+            while !finishedReading && input.framePosition < input.length {
                 try autoreleasepool {
                     try input.read(into: buffer)
-                    guard buffer.frameLength > 0 else { return }
+                    if buffer.frameLength == 0 {
+                        finishedReading = true
+                        return
+                    }
                     try output.write(from: buffer)
                 }
             }
