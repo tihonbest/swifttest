@@ -3412,7 +3412,7 @@ struct RecorderView: View {
                 ScrollView {
                     VStack(spacing: 2) {
                         subjectFilterRow("Все предметы", value: "")
-                        ForEach(r.subjects, id: \\.self) { subject in
+                        ForEach(r.subjects, id: \.self) { subject in
                             subjectFilterRow(subject, value: subject)
                         }
                     }
