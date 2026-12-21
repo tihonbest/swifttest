@@ -498,7 +498,7 @@ private struct PDFBookView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
-        view.backgroundColor = UIColor(Theme.uiBg)
+        view.backgroundColor = Theme.uiBg
         view.document = PDFDocument(url: url)
         view.autoScales = true
         view.displayDirection = .horizontal
