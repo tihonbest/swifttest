@@ -2805,7 +2805,7 @@ private struct WelcomeWorkspaceView: View {
                     guard !line.isEmpty else { continue }
                     if line.hasPrefix("- ") || line.hasPrefix("• ") || line.hasPrefix("* ") {
                         line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                    } else if let range = line.range(of: #"^\\d+[\\.)]\\s+"#, options: .regularExpression) {
+                    } else if let range = line.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
                         line.removeSubrange(range)
                     } else {
                         continue
@@ -2908,7 +2908,7 @@ private struct WelcomeWorkspaceView: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundColor(Theme.accent)
                                 }
-                                ForEach(Array(extractedTasks.enumerated()), id: \\.offset) { _, task in
+                                ForEach(Array(extractedTasks.enumerated()), id: \.offset) { _, task in
                                     HStack(alignment: .top, spacing: 9) {
                                         Image(systemName: "circle")
                                             .font(.system(size: 8, weight: .medium))
