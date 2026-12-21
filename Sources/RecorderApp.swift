@@ -3075,7 +3075,6 @@ struct RecorderView: View {
      @State private var query = ""
     @AppStorage("compactRows") private var compactRows = false
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
-    @AppStorage("booksReaderLayout") private var booksReaderLayout = 0
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
@@ -4374,6 +4373,7 @@ struct SettingsView: View {
     @AppStorage("textSize") private var textSize = 18
     @AppStorage("compactRows") private var compactRows = false
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
+    @AppStorage("booksReaderLayout") private var booksReaderLayout = 0
     @AppStorage("notifyOn") private var notifyOn = true
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("cleanDays") private var cleanDays = 0
