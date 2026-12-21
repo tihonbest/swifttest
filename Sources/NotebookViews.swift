@@ -63,11 +63,23 @@ final class NotebookStore: ObservableObject {
     func reload() {
         do {
             let urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            notebooks = urls
-                .filter { $0.lastPathComponent.hasSuffix(".json") }
-                .compactMap { try? Data(contentsOf: $0) }
-                .compactMap { try? JSONDecoder().decode(Notebook.self, from: $0) }
-                .sorted { $0.updatedAt > $1.updatedAt }
+            let metadataFiles = urls.filter { $0.lastPathComponent.hasSuffix(".json") }
+            var loaded: [Notebook] = []
+            var damagedCount = 0
+
+            for url in metadataFiles {
+                do {
+                    let data = try Data(contentsOf: url)
+                    loaded.append(try JSONDecoder().decode(Notebook.self, from: data))
+                } catch {
+                    damagedCount += 1
+                }
+            }
+
+            notebooks = loaded.sorted { $0.updatedAt > $1.updatedAt }
+            if damagedCount > 0 {
+                lastError = "Не удалось прочитать \(damagedCount) файл(ов) конспектов. Повреждённые исходники оставлены на устройстве и не перезаписывались."
+            }
         } catch {
             lastError = "Не удалось открыть библиотеку конспектов."
         }
