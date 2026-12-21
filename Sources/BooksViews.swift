@@ -13,6 +13,7 @@ struct LibraryBook: Codable, Identifiable, Equatable {
     var lastPage: Int
     var isFavorite: Bool
     var bookmarks: [Int]
+    var coverFileName: String?
     var addedAt: Date
     var lastOpenedAt: Date
 
@@ -48,6 +49,11 @@ final class BooksLibraryStore: ObservableObject {
         booksDirectory.appendingPathComponent(book.fileName)
     }
 
+    func coverURL(for book: LibraryBook) -> URL? {
+        guard let name = book.coverFileName else { return nil }
+        return booksDirectory.appendingPathComponent(name)
+    }
+
     func importPDFs(_ urls: [URL]) {
         do {
             try fileManager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
@@ -65,6 +71,16 @@ final class BooksLibraryStore: ObservableObject {
                 let destination = booksDirectory.appendingPathComponent(safeName)
                 try fileManager.copyItem(at: sourceURL, to: destination)
 
+                var coverName: String?
+                if let firstPage = document.page(at: 0) {
+                    let thumbnail = firstPage.thumbnail(of: CGSize(width: 240, height: 320), for: .cropBox)
+                    if let imageData = thumbnail.jpegData(compressionQuality: 0.78) {
+                        let name = UUID().uuidString + "-cover.jpg"
+                        try imageData.write(to: booksDirectory.appendingPathComponent(name), options: .atomic)
+                        coverName = name
+                    }
+                }
+
                 let attributes = document.documentAttributes ?? [:]
                 let rawTitle = attributes[PDFDocumentAttribute.titleAttribute] as? String
                 let rawAuthor = attributes[PDFDocumentAttribute.authorAttribute] as? String
@@ -80,6 +96,7 @@ final class BooksLibraryStore: ObservableObject {
                     lastPage: 0,
                     isFavorite: false,
                     bookmarks: [],
+                    coverFileName: coverName,
                     addedAt: Date(),
                     lastOpenedAt: Date.distantPast
                 )
@@ -117,6 +134,7 @@ final class BooksLibraryStore: ObservableObject {
 
     func delete(_ book: LibraryBook) {
         try? fileManager.removeItem(at: fileURL(for: book))
+        if let cover = coverURL(for: book) { try? fileManager.removeItem(at: cover) }
         books.removeAll { $0.id == book.id }
         save()
     }
@@ -342,14 +360,24 @@ struct BooksLibraryView: View {
                 selectedBook = book
             } label: {
                 HStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9)
-                            .fill(Theme.accentSoft)
-                        Image(systemName: "doc.richtext")
-                            .font(.system(size: 28, weight: .light))
-                            .foregroundColor(Theme.accent)
+                    Group {
+                        if let coverURL = store.coverURL(for: book),
+                           let coverImage = UIImage(contentsOfFile: coverURL.path) {
+                            Image(uiImage: coverImage)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .fill(Theme.accentSoft)
+                                Image(systemName: "doc.richtext")
+                                    .font(.system(size: 28, weight: .light))
+                                    .foregroundColor(Theme.accent)
+                            }
+                        }
                     }
                     .frame(width: 66, height: 88)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(book.title)
