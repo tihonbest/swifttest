@@ -2798,6 +2798,7 @@ private struct WelcomeWorkspaceView: View {
 
     private var extractedTasks: [String] {
         var collected: [String] = []
+        var seenTasks = Set<String>()
         for record in todayRecords {
             for artifact in record.meta.aiArtifacts where artifact.kind == AITaskPreset.tasks.rawValue {
                 for rawLine in artifact.result.components(separatedBy: .newlines) {
@@ -2811,10 +2812,14 @@ private struct WelcomeWorkspaceView: View {
                         continue
                     }
                     let lower = line.lowercased()
+                    let normalizedTask = line
+                        .split(whereSeparator: { $0.isWhitespace })
+                        .joined(separator: " ")
+                        .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
                     guard line.count > 3,
                           !lower.hasPrefix("возможные задачи"),
                           !lower.hasPrefix("задачи не найдены"),
-                          !collected.contains(line) else { continue }
+                          seenTasks.insert(normalizedTask).inserted else { continue }
                     collected.append(line)
                     if collected.count == 5 { return collected }
                 }
