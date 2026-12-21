@@ -931,6 +931,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var liveNote = ""
 
     private var capture: Capture?
+    private var captureStorageFailure: String?
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
     private var sessionID = ""
@@ -1147,6 +1148,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func beginSession() {
         stopPlay()
+        captureStorageFailure = nil
         markList = []
         markCount = 0
         elapsed = 0
@@ -1180,8 +1182,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         cap.onError = { [weak self] message in
             guard let self, self.isRecording else { return }
+            self.captureStorageFailure = message
             self.stopSession()
-            self.status = "Запись остановлена: ошибка сохранения аудио. \\(message)"
         }
         do {
             try cap.start()
@@ -1273,7 +1275,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if parts.isEmpty {
             try? FileManager.default.removeItem(at: dir)
             liveActive = false
-            status = "Запись пустая"
+            status = captureStorageFailure.map { "Запись не сохранена: \\($0)" } ?? "Запись пустая"
+            captureStorageFailure = nil
             return
         }
         finishing = true
@@ -1318,7 +1321,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !ok {
             finishing = false
             liveActive = false
-            status = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
+            let mergeMessage = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
+            status = captureStorageFailure.map { "\\(mergeMessage). Ошибка записи: \\($0)" } ?? mergeMessage
+            captureStorageFailure = nil
             return
         }
         if partsCount <= 1 {
@@ -1350,7 +1355,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 try? FileManager.default.removeItem(at: Store.backupDir(id))
             }
             reload()
-            status = "Готово"
+            status = captureStorageFailure.map { "Запись сохранена частично: \\($0)" } ?? "Готово"
+            captureStorageFailure = nil
             notifyDone(id)
             pump()
         } else {
@@ -1363,7 +1369,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if autoTranscribe { enqueueOnly(id) }
             reload()
             if queue.isEmpty {
-                status = "Запись сохранена"
+                status = captureStorageFailure.map { "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
+                captureStorageFailure = nil
             } else {
                 pump()
             }
