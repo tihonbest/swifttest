@@ -162,12 +162,21 @@ struct BooksLibraryView: View {
     @State private var selectedShelf = 0
 
     private var visibleBooks: [LibraryBook] {
-        let shelfBooks = store.books.filter { selectedShelf != 1 || $0.isFavorite }
-        guard !searchText.isEmpty else { return shelfBooks }
-        return shelfBooks.filter {
-            $0.title.localizedCaseInsensitiveContains(searchText)
+        let shelfBooks = store.books.filter { book in
+            switch selectedShelf {
+            case 1: return book.progress > 0 && book.progress < 1
+            case 2: return book.progress >= 1
+            case 3: return book.isFavorite
+            default: return true
+            }
+        }
+        let matches = shelfBooks.filter {
+            searchText.isEmpty
+                || $0.title.localizedCaseInsensitiveContains(searchText)
                 || $0.author.localizedCaseInsensitiveContains(searchText)
         }
+        if selectedShelf == 1 { return matches.sorted { $0.lastOpenedAt > $1.lastOpenedAt } }
+        return matches.sorted { $0.addedAt > $1.addedAt }
     }
 
     var body: some View {
@@ -275,9 +284,13 @@ struct BooksLibraryView: View {
     }
 
     private var shelfPicker: some View {
-        HStack(spacing: 8) {
-            shelfButton("Все книги", value: 0)
-            shelfButton("Избранное", value: 1)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                shelfButton("Все", value: 0)
+                shelfButton("Читаю", value: 1)
+                shelfButton("Прочитано", value: 2)
+                shelfButton("Избранное", value: 3)
+            }
         }
     }
 
@@ -324,54 +337,57 @@ struct BooksLibraryView: View {
     }
 
     private func bookRow(_ book: LibraryBook) -> some View {
-        Button {
-            selectedBook = book
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(Theme.accentSoft)
-                    Image(systemName: "doc.richtext")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundColor(Theme.accent)
-                }
-                .frame(width: 66, height: 88)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(book.title)
-                        .font(Theme.serif(17, .bold))
-                        .foregroundColor(Theme.text)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if !book.author.isEmpty {
-                        Text(book.author)
-                            .font(.caption)
-                            .foregroundColor(Theme.muted)
-                            .lineLimit(1)
+        HStack(spacing: 14) {
+            Button {
+                selectedBook = book
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(Theme.accentSoft)
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundColor(Theme.accent)
                     }
-                    Text("\(book.pageCount) стр. · \(Int(book.progress * 100))% прочитано")
-                        .font(.caption2)
-                        .foregroundColor(Theme.muted)
-                    ProgressView(value: book.progress)
-                        .tint(Theme.accent)
+                    .frame(width: 66, height: 88)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(book.title)
+                            .font(Theme.serif(17, .bold))
+                            .foregroundColor(Theme.text)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if !book.author.isEmpty {
+                            Text(book.author)
+                                .font(.caption)
+                                .foregroundColor(Theme.muted)
+                                .lineLimit(1)
+                        }
+                        Text("\(book.pageCount) стр. · \(Int(book.progress * 100))% прочитано")
+                            .font(.caption2)
+                            .foregroundColor(Theme.muted)
+                        ProgressView(value: book.progress)
+                            .tint(Theme.accent)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 4)
-                Button {
-                    store.toggleFavorite(book.id)
-                } label: {
-                    Image(systemName: book.isFavorite ? "star.fill" : "star")
-                        .foregroundColor(book.isFavorite ? Theme.accent : Theme.muted)
-                        .padding(8)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(book.isFavorite ? "Убрать из избранного" : "В избранное")
+                .contentShape(Rectangle())
             }
-            .padding(12)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(.plain)
+
+            Button {
+                store.toggleFavorite(book.id)
+            } label: {
+                Image(systemName: book.isFavorite ? "star.fill" : "star")
+                    .foregroundColor(book.isFavorite ? Theme.accent : Theme.muted)
+                    .padding(8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(book.isFavorite ? "Убрать из избранного" : "В избранное")
         }
-        .buttonStyle(.plain)
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
         .contextMenu {
             Button(role: .destructive) {
                 bookToDelete = book
