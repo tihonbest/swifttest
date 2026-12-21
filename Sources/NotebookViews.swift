@@ -50,6 +50,7 @@ final class NotebookStore: ObservableObject {
     @Published var lastError: String?
 
     private let fm = FileManager.default
+    private var unreadableDrawings = Set<String>()
     private var root: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent("LectureNotebooks", isDirectory: true)
@@ -145,12 +146,30 @@ final class NotebookStore: ObservableObject {
 
     func drawing(notebookID: UUID, pageID: UUID) -> PKDrawing {
         let url = drawingURL(notebookID, pageID)
-        guard let data = try? Data(contentsOf: url),
-              let drawing = try? PKDrawing(data: data) else { return PKDrawing() }
-        return drawing
+        let key = "\(notebookID.uuidString)/\(pageID.uuidString)"
+        guard fm.fileExists(atPath: url.path) else {
+            unreadableDrawings.remove(key)
+            return PKDrawing()
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let drawing = try PKDrawing(data: data)
+            unreadableDrawings.remove(key)
+            return drawing
+        } catch {
+            unreadableDrawings.insert(key)
+            lastError = "Не удалось прочитать рукописную страницу. Исходный файл сохранён; новые штрихи не будут записаны поверх повреждённых данных."
+            return PKDrawing()
+        }
     }
 
     func save(_ drawing: PKDrawing, notebookID: UUID, pageID: UUID) {
+        let key = "\(notebookID.uuidString)/\(pageID.uuidString)"
+        guard !unreadableDrawings.contains(key) else {
+            lastError = "Сохранение заблокировано: сначала восстановите исходный файл рукописной страницы."
+            return
+        }
         do {
             // Selecting another page also updates the SwiftUI binding. Avoid treating
             // that initial load as a real edit or clearing its saved OCR text.
@@ -158,6 +177,7 @@ final class NotebookStore: ObservableObject {
 
             let data = drawing.dataRepresentation()
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
+            unreadableDrawings.remove(key)
             // A genuine drawing edit invalidates the previous OCR result.
             update(notebookID) { notebook in
                 guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
