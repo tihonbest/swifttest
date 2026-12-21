@@ -3217,29 +3217,7 @@ struct RecorderView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        NavigationLink(destination: AIChatListView()) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                        }
-                        .accessibilityLabel("ИИ")
-
-                        Button {
-                            showBooks = true
-                        } label: {
-                            Image(systemName: "books.vertical")
-                        }
-                        .accessibilityLabel("Книги")
-
-                        if horizontalSizeClass == .regular {
-                            Button {
-                                showNotebooks = true
-                            } label: {
-                                Image(systemName: "book.closed")
-                            }
-                            .accessibilityLabel("Конспекты")
-                        }
-                        filterButton
-                    }
+                    filterButton
                 }
             }
             WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true }, records: r.recs, phrase: r.phrase)
