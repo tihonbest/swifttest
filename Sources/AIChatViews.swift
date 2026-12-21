@@ -81,6 +81,7 @@ final class AIChatStore: ObservableObject {
     static let shared = AIChatStore()
 
     @Published private(set) var chats: [AIChat] = []
+    @Published var storageError: String?
 
     private let fileManager = FileManager.default
     private var storageURL: URL {
@@ -138,8 +139,10 @@ final class AIChatStore: ObservableObject {
         do {
             let data = try JSONEncoder().encode(chats)
             try data.write(to: storageURL, options: .atomic)
+            storageError = nil
         } catch {
-            // Keep the in-memory conversation available if storage is temporarily unavailable.
+            // Keep the in-memory conversation available, but make the persistence failure visible.
+            storageError = "Не удалось сохранить переписку. Проверь свободное место и доступ к хранилищу."
         }
     }
 }
@@ -262,6 +265,14 @@ struct AIChatListView: View {
             Button("Отмена", role: .cancel) { chatToDelete = nil }
         } message: {
             Text("Переписка будет удалена с устройства.")
+        }
+        .alert("Не удалось сохранить переписку", isPresented: Binding(
+            get: { store.storageError != nil },
+            set: { if !$0 { store.storageError = nil } }
+        )) {
+            Button("Понятно", role: .cancel) { store.storageError = nil }
+        } message: {
+            Text(store.storageError ?? "")
         }
         .tint(Theme.accent)
     }
