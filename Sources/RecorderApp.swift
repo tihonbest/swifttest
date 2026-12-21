@@ -426,9 +426,14 @@ enum Store {
         return m
     }
 
-    static func saveMeta(_ id: String, _ m: Meta) {
-        if let d = try? JSONEncoder().encode(m) {
-            try? d.write(to: json(id), options: .atomic)
+    @discardableResult
+    static func saveMeta(_ id: String, _ m: Meta) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(m)
+            try data.write(to: json(id), options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 }
@@ -952,17 +957,25 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         transcriptionLock.unlock()
     }
 
-    private func persistTranscriptionProgress(_ id: String, segments: [Seg], model: String, timestamps: Bool) -> Bool {
+    private func persistTranscriptionProgress(_ id: String, segments: [Seg], model: String, timestamps: Bool) -> String? {
         transcriptionLock.lock()
         defer { transcriptionLock.unlock() }
-        guard !cancelledTranscriptions.contains(id) else { return false }
-        let rendered = Recorder.render(segments, ts: timestamps)
-        try? rendered.write(to: Store.txt(id), atomically: true, encoding: .utf8)
-        var meta = Store.loadMeta(id)
-        meta.segs = segments
-        meta.model = model
-        Store.saveMeta(id, meta)
-        return true
+        guard !cancelledTranscriptions.contains(id) else { return "cancelled" }
+
+        do {
+            let rendered = Recorder.render(segments, ts: timestamps)
+            try rendered.write(to: Store.txt(id), atomically: true, encoding: .utf8)
+            var meta = Store.loadMeta(id)
+            meta.segs = segments
+            meta.model = model
+            guard Store.saveMeta(id, meta) else {
+                throw NSError(domain: "RecorderApp.Storage", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Не удалось сохранить метаданные расшифровки."])
+            }
+            return nil
+        } catch {
+            return "Не удалось сохранить прогресс расшифровки: \(error.localizedDescription)"
+        }
     }
 
     // расшифровка на лету
@@ -1068,7 +1081,10 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func updateMeta(_ id: String, _ f: (inout Meta) -> Void) {
         var m = Store.loadMeta(id)
         f(&m)
-        Store.saveMeta(id, m)
+        guard Store.saveMeta(id, m) else {
+            status = "Не удалось сохранить изменения записи. Проверьте свободное место и доступ к хранилищу."
+            return
+        }
         if let i = recs.firstIndex(where: { $0.id == id }) { recs[i].meta = m }
     }
 
@@ -1597,7 +1613,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                             return
                         }
                         segs.append(contentsOf: part)
-                        if !self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                        if let storageFailure = self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                            if storageFailure != "cancelled" { failed = storageFailure }
                             finished = true
                             return
                         }
