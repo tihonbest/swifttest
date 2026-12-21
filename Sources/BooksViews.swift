@@ -1,0 +1,561 @@
+import SwiftUI
+import PDFKit
+import UniformTypeIdentifiers
+
+// MARK: - Локальная библиотека книг (PDF)
+
+struct LibraryBook: Codable, Identifiable, Equatable {
+    var id: UUID
+    var fileName: String
+    var title: String
+    var author: String
+    var pageCount: Int
+    var lastPage: Int
+    var isFavorite: Bool
+    var bookmarks: [Int]
+    var addedAt: Date
+    var lastOpenedAt: Date
+
+    var progress: Double {
+        guard pageCount > 1 else { return 0 }
+        return min(1, max(0, Double(lastPage) / Double(pageCount - 1)))
+    }
+}
+
+@MainActor
+final class BooksLibraryStore: ObservableObject {
+    static let shared = BooksLibraryStore()
+
+    @Published private(set) var books: [LibraryBook] = []
+    @Published var errorMessage: String?
+
+    private let fileManager = FileManager.default
+    private let metadataName = "BooksLibrary.json"
+
+    private init() { load() }
+
+    private var booksDirectory: URL {
+        let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent("Books", isDirectory: true)
+    }
+
+    private var metadataURL: URL {
+        fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(metadataName)
+    }
+
+    func fileURL(for book: LibraryBook) -> URL {
+        booksDirectory.appendingPathComponent(book.fileName)
+    }
+
+    func importPDFs(_ urls: [URL]) {
+        do {
+            try fileManager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
+            for sourceURL in urls {
+                let hasAccess = sourceURL.startAccessingSecurityScopedResource()
+                defer {
+                    if hasAccess { sourceURL.stopAccessingSecurityScopedResource() }
+                }
+
+                guard let document = PDFDocument(url: sourceURL) else {
+                    throw BooksError.invalidPDF(sourceURL.lastPathComponent)
+                }
+
+                let safeName = UUID().uuidString + "-" + sourceURL.lastPathComponent
+                let destination = booksDirectory.appendingPathComponent(safeName)
+                try fileManager.copyItem(at: sourceURL, to: destination)
+
+                let attributes = document.documentAttributes ?? [:]
+                let rawTitle = attributes[PDFDocumentAttribute.titleAttribute] as? String
+                let rawAuthor = attributes[PDFDocumentAttribute.authorAttribute] as? String
+                let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let author = rawAuthor?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let book = LibraryBook(
+                    id: UUID(),
+                    fileName: safeName,
+                    title: (title?.isEmpty == false ? title! : sourceURL.deletingPathExtension().lastPathComponent),
+                    author: author ?? "",
+                    pageCount: document.pageCount,
+                    lastPage: 0,
+                    isFavorite: false,
+                    bookmarks: [],
+                    addedAt: Date(),
+                    lastOpenedAt: Date.distantPast
+                )
+                books.insert(book, at: 0)
+            }
+            save()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateProgress(_ id: UUID, page: Int) {
+        guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        books[index].lastPage = min(max(0, page), max(0, books[index].pageCount - 1))
+        books[index].lastOpenedAt = Date()
+        save()
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        books[index].isFavorite.toggle()
+        save()
+    }
+
+    func toggleBookmark(_ id: UUID, page: Int) {
+        guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        if books[index].bookmarks.contains(page) {
+            books[index].bookmarks.removeAll { $0 == page }
+        } else {
+            books[index].bookmarks.append(page)
+            books[index].bookmarks.sort()
+        }
+        save()
+    }
+
+    func delete(_ book: LibraryBook) {
+        try? fileManager.removeItem(at: fileURL(for: book))
+        books.removeAll { $0.id == book.id }
+        save()
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: metadataURL),
+              let decoded = try? JSONDecoder().decode([LibraryBook].self, from: data) else {
+            books = []
+            return
+        }
+        books = decoded.filter { fileManager.fileExists(atPath: fileURL(for: $0).path) }
+    }
+
+    private func save() {
+        do {
+            let data = try JSONEncoder().encode(books)
+            try data.write(to: metadataURL, options: .atomic)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private enum BooksError: LocalizedError {
+    case invalidPDF(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidPDF(let name): return "Не удалось открыть PDF-файл «\(name)»."
+        }
+    }
+}
+
+// MARK: - Экран библиотеки
+
+struct BooksLibraryView: View {
+    @StateObject private var store = BooksLibraryStore.shared
+    @Environment(\.presentationMode) private var presentation
+    @State private var showImporter = false
+    @State private var searchText = ""
+    @State private var selectedBook: LibraryBook?
+    @State private var bookToDelete: LibraryBook?
+    @State private var selectedShelf = 0
+
+    private var visibleBooks: [LibraryBook] {
+        let shelfBooks = store.books.filter { selectedShelf != 1 || $0.isFavorite }
+        guard !searchText.isEmpty else { return shelfBooks }
+        return shelfBooks.filter {
+            $0.title.localizedCaseInsensitiveContains(searchText)
+                || $0.author.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Background()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        header
+                        shelfPicker
+
+                        if visibleBooks.isEmpty {
+                            emptyState
+                        } else {
+                            LazyVStack(spacing: 12) {
+                                ForEach(visibleBooks) { book in
+                                    bookRow(book)
+                                }
+                            }
+                        }
+                    }
+                    .padding(18)
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Книги")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Готово") { presentation.wrappedValue.dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Добавить PDF")
+                }
+            }
+            .searchable(text: $searchText, prompt: "Поиск по книгам")
+            .fileImporter(
+                isPresented: $showImporter,
+                allowedContentTypes: [.pdf],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls): store.importPDFs(urls)
+                case .failure(let error): store.errorMessage = error.localizedDescription
+                }
+            }
+            .sheet(item: $selectedBook) { book in
+                BookReaderView(book: book)
+            }
+            .alert("Не удалось выполнить действие", isPresented: Binding(
+                get: { store.errorMessage != nil },
+                set: { if !$0 { store.errorMessage = nil } }
+            )) {
+                Button("Понятно", role: .cancel) { store.errorMessage = nil }
+            } message: {
+                Text(store.errorMessage ?? "")
+            }
+            .confirmationDialog(
+                "Удалить книгу из библиотеки?",
+                isPresented: Binding(
+                    get: { bookToDelete != nil },
+                    set: { if !$0 { bookToDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Удалить книгу и импортированный файл", role: .destructive) {
+                    if let book = bookToDelete { store.delete(book) }
+                    bookToDelete = nil
+                }
+                Button("Отмена", role: .cancel) { bookToDelete = nil }
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Ваша библиотека")
+                .font(Theme.serif(30, .bold))
+                .foregroundColor(Theme.text)
+            Text("Собирай книги, возвращайся к чтению и сохраняй важные страницы.")
+                .font(Theme.serif(15))
+                .foregroundColor(Theme.muted)
+            Button {
+                showImporter = true
+            } label: {
+                Label("Импортировать PDF", systemImage: "plus.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var shelfPicker: some View {
+        HStack(spacing: 8) {
+            shelfButton("Все книги", value: 0)
+            shelfButton("Избранное", value: 1)
+        }
+    }
+
+    private func shelfButton(_ title: String, value: Int) -> some View {
+        Button {
+            selectedShelf = value
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(selectedShelf == value ? .white : Theme.text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(selectedShelf == value ? Theme.accent : Theme.surface,
+                            in: Capsule())
+                .overlay(Capsule().stroke(Theme.line, lineWidth: selectedShelf == value ? 0 : 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "books.vertical")
+                .font(.system(size: 42, weight: .light))
+                .foregroundColor(Theme.accent)
+            Text(searchText.isEmpty ? "Здесь пока нет книг" : "Ничего не найдено")
+                .font(Theme.serif(21, .bold))
+                .foregroundColor(Theme.text)
+            Text(searchText.isEmpty
+                 ? "Добавь PDF-файл из приложения «Файлы» или iCloud Drive. Оригинал останется на своём месте."
+                 : "Попробуй изменить поисковый запрос.")
+                .font(Theme.serif(15))
+                .foregroundColor(Theme.muted)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+            if searchText.isEmpty {
+                Button("Выбрать книгу") { showImporter = true }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 54)
+    }
+
+    private func bookRow(_ book: LibraryBook) -> some View {
+        Button {
+            selectedBook = book
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9)
+                        .fill(Theme.accentSoft)
+                    Image(systemName: "doc.richtext")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundColor(Theme.accent)
+                }
+                .frame(width: 66, height: 88)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(book.title)
+                        .font(Theme.serif(17, .bold))
+                        .foregroundColor(Theme.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if !book.author.isEmpty {
+                        Text(book.author)
+                            .font(.caption)
+                            .foregroundColor(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    Text("\(book.pageCount) стр. · \(Int(book.progress * 100))% прочитано")
+                        .font(.caption2)
+                        .foregroundColor(Theme.muted)
+                    ProgressView(value: book.progress)
+                        .tint(Theme.accent)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    store.toggleFavorite(book.id)
+                } label: {
+                    Image(systemName: book.isFavorite ? "star.fill" : "star")
+                        .foregroundColor(book.isFavorite ? Theme.accent : Theme.muted)
+                        .padding(8)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(book.isFavorite ? "Убрать из избранного" : "В избранное")
+            }
+            .padding(12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                bookToDelete = book
+            } label: {
+                Label("Удалить из библиотеки", systemImage: "trash")
+            }
+        }
+    }
+}
+
+// MARK: - Читалка PDF
+
+struct BookReaderView: View {
+    let book: LibraryBook
+    @StateObject private var store = BooksLibraryStore.shared
+    @Environment(\.presentationMode) private var presentation
+    @AppStorage("booksReaderLayout") private var readerLayout = 0
+    @State private var currentPage = 0
+    @State private var showBookmarks = false
+
+    private var isBookmarked: Bool { bookmarks.contains(currentPage) }
+    private var bookmarks: [Int] {
+        store.books.first(where: { $0.id == book.id })?.bookmarks ?? []
+    }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                PDFBookView(
+                    url: store.fileURL(for: book),
+                    currentPage: $currentPage,
+                    layout: readerLayout
+                )
+                .background(Theme.bg)
+
+                readerBar
+            }
+            .background(Theme.bg)
+            .navigationTitle(book.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Закрыть") { presentation.wrappedValue.dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        store.toggleBookmark(book.id, page: currentPage)
+                    } label: {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    }
+                    .accessibilityLabel(isBookmarked ? "Удалить закладку" : "Добавить закладку")
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showBookmarks = true
+                    } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .accessibilityLabel("Закладки")
+                }
+            }
+            .onAppear {
+                currentPage = book.lastPage
+                store.updateProgress(book.id, page: book.lastPage)
+            }
+            .onChange(of: currentPage) { page in
+                store.updateProgress(book.id, page: page)
+            }
+            .confirmationDialog("Закладки", isPresented: $showBookmarks, titleVisibility: .visible) {
+                ForEach(bookmarks, id: \.self) { page in
+                    Button("Страница \(page + 1)") { currentPage = page }
+                }
+            } message: {
+                Text(bookmarks.isEmpty ? "В этой книге пока нет закладок." : "Перейти к сохранённой странице")
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private var readerBar: some View {
+        HStack(spacing: 18) {
+            Button {
+                currentPage = max(0, currentPage - 1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline)
+            }
+            .disabled(currentPage <= 0)
+
+            VStack(spacing: 3) {
+                Text("Страница \(min(currentPage + 1, max(1, book.pageCount))) из \(book.pageCount)")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(Theme.text)
+                ProgressView(value: book.pageCount > 0 ? Double(currentPage + 1) : 0,
+                             total: Double(max(1, book.pageCount)))
+                    .tint(Theme.accent)
+                    .frame(maxWidth: 180)
+            }
+
+            Button {
+                currentPage = min(max(0, book.pageCount - 1), currentPage + 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.headline)
+            }
+            .disabled(currentPage >= book.pageCount - 1)
+        }
+        .foregroundColor(Theme.accent)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+        .background(Theme.surface)
+        .overlay(alignment: .top) { Theme.line.frame(height: 0.8) }
+    }
+}
+
+private struct PDFBookView: UIViewRepresentable {
+    let url: URL
+    @Binding var currentPage: Int
+    let layout: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(currentPage: $currentPage)
+    }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.backgroundColor = UIColor(Theme.uiBg)
+        view.document = PDFDocument(url: url)
+        view.autoScales = true
+        view.displayDirection = .horizontal
+        configure(view)
+        context.coordinator.attach(to: view)
+        if let page = view.document?.page(at: currentPage) {
+            view.go(to: page)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        configure(view)
+        if let page = view.document?.page(at: currentPage),
+           view.currentPage !== page {
+            view.go(to: page)
+        }
+    }
+
+    private func configure(_ view: PDFView) {
+        switch layout {
+        case 1:
+            view.displayMode = .singlePage
+            view.usePageViewController(true, withViewOptions: nil)
+        case 2:
+            view.usePageViewController(false, withViewOptions: nil)
+            view.displayMode = .twoUpContinuous
+        default:
+            view.usePageViewController(false, withViewOptions: nil)
+            view.displayMode = .singlePageContinuous
+        }
+    }
+
+    final class Coordinator: NSObject {
+        @Binding private var currentPage: Int
+        private var observer: NSObjectProtocol?
+
+        init(currentPage: Binding<Int>) {
+            _currentPage = currentPage
+        }
+
+        func attach(to view: PDFView) {
+            observer = NotificationCenter.default.addObserver(
+                forName: .PDFViewPageChanged,
+                object: view,
+                queue: .main
+            ) { [weak self, weak view] _ in
+                guard let self, let view,
+                      let page = view.currentPage,
+                      let document = view.document else { return }
+                let index = document.index(for: page)
+                if index >= 0 { self.currentPage = index }
+            }
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+}
