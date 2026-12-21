@@ -18,7 +18,10 @@ struct LibraryBook: Codable, Identifiable, Equatable {
     var lastOpenedAt: Date
 
     var progress: Double {
-        guard pageCount > 1 else { return 0 }
+        guard pageCount > 0 else { return 0 }
+        if pageCount == 1 {
+            return lastOpenedAt > .distantPast ? 1 : 0
+        }
         return min(1, max(0, Double(lastPage) / Double(pageCount - 1)))
     }
 }
@@ -57,13 +60,19 @@ final class BooksLibraryStore: ObservableObject {
     func importPDFs(_ urls: [URL]) {
         do {
             try fileManager.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
-            for sourceURL in urls {
-                let hasAccess = sourceURL.startAccessingSecurityScopedResource()
-                defer {
-                    if hasAccess { sourceURL.stopAccessingSecurityScopedResource() }
-                }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
 
-                guard let document = PDFDocument(url: sourceURL) else {
+        for sourceURL in urls {
+            let hasAccess = sourceURL.startAccessingSecurityScopedResource()
+            defer {
+                if hasAccess { sourceURL.stopAccessingSecurityScopedResource() }
+            }
+
+            do {
+                guard let document = PDFDocument(url: sourceURL), document.pageCount > 0 else {
                     throw BooksError.invalidPDF(sourceURL.lastPathComponent)
                 }
 
@@ -76,8 +85,13 @@ final class BooksLibraryStore: ObservableObject {
                     let thumbnail = firstPage.thumbnail(of: CGSize(width: 240, height: 320), for: .cropBox)
                     if let imageData = thumbnail.jpegData(compressionQuality: 0.78) {
                         let name = UUID().uuidString + "-cover.jpg"
-                        try imageData.write(to: booksDirectory.appendingPathComponent(name), options: .atomic)
-                        coverName = name
+                        let coverURL = booksDirectory.appendingPathComponent(name)
+                        do {
+                            try imageData.write(to: coverURL, options: .atomic)
+                            coverName = name
+                        } catch {
+                            // A missing thumbnail must not invalidate an otherwise valid PDF import.
+                        }
                     }
                 }
 
@@ -86,11 +100,13 @@ final class BooksLibraryStore: ObservableObject {
                 let rawAuthor = attributes[PDFDocumentAttribute.authorAttribute] as? String
                 let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let author = rawAuthor?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? sourceURL.deletingPathExtension().lastPathComponent
 
                 let book = LibraryBook(
                     id: UUID(),
                     fileName: safeName,
-                    title: (title?.isEmpty == false ? title! : sourceURL.deletingPathExtension().lastPathComponent),
+                    title: resolvedTitle,
                     author: author ?? "",
                     pageCount: document.pageCount,
                     lastPage: 0,
@@ -101,10 +117,10 @@ final class BooksLibraryStore: ObservableObject {
                     lastOpenedAt: Date.distantPast
                 )
                 books.insert(book, at: 0)
+                save()
+            } catch {
+                errorMessage = error.localizedDescription
             }
-            save()
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 
