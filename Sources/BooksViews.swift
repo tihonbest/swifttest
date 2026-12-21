@@ -149,11 +149,64 @@ final class BooksLibraryStore: ObservableObject {
     }
 
     func delete(_ book: LibraryBook) {
-        try? fileManager.removeItem(at: fileURL(for: book))
-        if let cover = coverURL(for: book) { try? fileManager.removeItem(at: cover) }
-        BookStudyStore.shared.removeAll(for: book.id)
+        guard books.contains(where: { $0.id == book.id }) else { return }
+
+        // Stage files first. The library index is committed before the staged
+        // files are discarded, so a failed metadata write can be rolled back.
+        let token = UUID().uuidString
+        let originalPDF = fileURL(for: book)
+        let stagedPDF = booksDirectory.appendingPathComponent(".deleting-\(token)-\(book.fileName)")
+        let originalCover = coverURL(for: book)
+        let stagedCover = originalCover.map {
+            booksDirectory.appendingPathComponent(".deleting-\(token)-\($0.lastPathComponent)")
+        }
+
+        do {
+            if fileManager.fileExists(atPath: originalPDF.path) {
+                try fileManager.moveItem(at: originalPDF, to: stagedPDF)
+            }
+            if let originalCover, let stagedCover,
+               fileManager.fileExists(atPath: originalCover.path) {
+                try fileManager.moveItem(at: originalCover, to: stagedCover)
+            }
+        } catch {
+            // Restore any file already staged before reporting failure.
+            if fileManager.fileExists(atPath: stagedPDF.path) {
+                try? fileManager.moveItem(at: stagedPDF, to: originalPDF)
+            }
+            if let originalCover, let stagedCover,
+               fileManager.fileExists(atPath: stagedCover.path) {
+                try? fileManager.moveItem(at: stagedCover, to: originalCover)
+            }
+            errorMessage = "Не удалось подготовить удаление книги: \(error.localizedDescription)"
+            return
+        }
+
+        let previousBooks = books
         books.removeAll { $0.id == book.id }
-        save()
+        guard save() else {
+            books = previousBooks
+            if fileManager.fileExists(atPath: stagedPDF.path) {
+                try? fileManager.moveItem(at: stagedPDF, to: originalPDF)
+            }
+            if let originalCover, let stagedCover,
+               fileManager.fileExists(atPath: stagedCover.path) {
+                try? fileManager.moveItem(at: stagedCover, to: originalCover)
+            }
+            return
+        }
+
+        // The index no longer references this book. Cleanup failures leave only
+        // hidden orphan files and never make the library lose its saved entry.
+        if fileManager.fileExists(atPath: stagedPDF.path) {
+            do { try fileManager.removeItem(at: stagedPDF) }
+            catch { errorMessage = "Книга удалена из библиотеки, но временный файл не удалось очистить." }
+        }
+        if let stagedCover, fileManager.fileExists(atPath: stagedCover.path) {
+            do { try fileManager.removeItem(at: stagedCover) }
+            catch { errorMessage = "Книга удалена из библиотеки, но временную обложку не удалось очистить." }
+        }
+        BookStudyStore.shared.removeAll(for: book.id)
     }
 
     private func load() {
@@ -165,12 +218,16 @@ final class BooksLibraryStore: ObservableObject {
         books = decoded.filter { fileManager.fileExists(atPath: fileURL(for: $0).path) }
     }
 
-    private func save() {
+    @discardableResult
+    private func save() -> Bool {
         do {
             let data = try JSONEncoder().encode(books)
             try data.write(to: metadataURL, options: .atomic)
+            errorMessage = nil
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "Не удалось сохранить библиотеку: \(error.localizedDescription)"
+            return false
         }
     }
 }
