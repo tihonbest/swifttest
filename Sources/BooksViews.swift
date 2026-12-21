@@ -135,6 +135,7 @@ final class BooksLibraryStore: ObservableObject {
     func delete(_ book: LibraryBook) {
         try? fileManager.removeItem(at: fileURL(for: book))
         if let cover = coverURL(for: book) { try? fileManager.removeItem(at: cover) }
+        BookStudyStore.shared.removeAll(for: book.id)
         books.removeAll { $0.id == book.id }
         save()
     }
