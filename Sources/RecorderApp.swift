@@ -3079,6 +3079,8 @@ struct RecorderView: View {
     @State private var showSettings = false
     @State private var showNotebooks = false
     @State private var showBooks = false
+    @State private var showAIChat = false
+    @State private var showFilterPanel = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
@@ -3203,7 +3205,7 @@ struct RecorderView: View {
                 .listStyle(.plain)
                 .searchable(text: $query, prompt: "Поиск по тексту и резюме")
 
-                recordButton
+                bottomNavigationBar
             }
             .navigationTitle("Записи")
             .toolbar {
@@ -3236,7 +3238,7 @@ struct RecorderView: View {
                             }
                             .accessibilityLabel("Конспекты")
                         }
-                        filterMenu
+                        filterButton
                     }
                 }
             }
@@ -3261,6 +3263,9 @@ struct RecorderView: View {
         .sheet(isPresented: $showBooks) {
             BooksLibraryView()
         }
+        .sheet(isPresented: $showAIChat) {
+            NavigationView { AIChatListView() }
+        }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
         }
@@ -3278,46 +3283,174 @@ struct RecorderView: View {
         }
     }
 
-    private var recordButton: some View {
-        Button {
-            r.toggle()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Theme.accent)
-                    .frame(width: 68, height: 68)
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 4)
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundColor(.white)
+    private var bottomNavigationBar: some View {
+        HStack(spacing: 0) {
+            bottomNavigationItem(title: "Записи", symbol: "waveform", selected: true) {}
+            bottomNavigationItem(title: "Папки", symbol: "folder", selected: false) {
+                showNotebooks = true
+            }
+            Button {
+                r.toggle()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Theme.accent)
+                        .frame(width: 58, height: 58)
+                        .shadow(color: Theme.accent.opacity(0.28), radius: 9, y: 4)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SoftPressStyle())
+            .disabled(r.busy || r.finishing)
+            .opacity(r.busy || r.finishing ? 0.4 : 1)
+            bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: false) {
+                showBooks = true
+            }
+            bottomNavigationItem(title: "ИИ", symbol: "sparkles", selected: false) {
+                showAIChat = true
             }
         }
-        .buttonStyle(SoftPressStyle())
-        .disabled(r.busy || r.finishing)
-        .opacity(r.busy || r.finishing ? 0.4 : 1)
-        .padding(.bottom, 16)
+        .padding(.horizontal, 8)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background {
+            Theme.surface
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Theme.line).frame(height: 0.7)
+                }
+                .ignoresSafeArea(edges: .bottom)
+        }
     }
 
-    private var filterMenu: some View {
-        Menu {
-            Button {
-                onlyFav.toggle()
-            } label: {
-                Label("Только избранное", systemImage: onlyFav ? "checkmark" : "star")
+    private func bottomNavigationItem(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                Text(title)
+                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
             }
-            Button {
-                onlyWithAI.toggle()
-            } label: {
-                Label("С разбором ИИ", systemImage: onlyWithAI ? "checkmark" : "sparkles")
-            }
-            Divider()
-            Button("Все предметы") { subjectFilter = "" }
-            ForEach(r.subjects, id: \.self) { s in
-                Button(s) { subjectFilter = s }
-            }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease.circle")
+            .foregroundColor(selected ? Theme.accent : Theme.muted)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var activeFilterCount: Int {
+        (onlyFav ? 1 : 0) + (onlyWithAI ? 1 : 0) + (subjectFilter.isEmpty ? 0 : 1)
+    }
+
+    private var filterButton: some View {
+        Button {
+            showFilterPanel = true
+        } label: {
+            Image(systemName: activeFilterCount == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .symbolRenderingMode(.hierarchical)
+                .overlay(alignment: .topTrailing) {
+                    if activeFilterCount > 0 {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 8, height: 8)
+                            .offset(x: 2, y: -2)
+                    }
+                }
+        }
+        .accessibilityLabel(activeFilterCount == 0 ? "Фильтры" : "Фильтры, активных: \\(activeFilterCount)")
+        .popover(isPresented: $showFilterPanel, arrowEdge: .top) {
+            filterPanel
+                .frame(width: 310)
+                .padding(16)
+                .background(Theme.surface)
+        }
+    }
+
+    private var filterPanel: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Text("Фильтры")
+                    .font(Theme.serif(21, .bold))
+                    .foregroundColor(Theme.text)
+                Spacer()
+                if activeFilterCount > 0 {
+                    Button("Сбросить") {
+                        onlyFav = false
+                        onlyWithAI = false
+                        subjectFilter = ""
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+                }
+            }
+
+            Toggle(isOn: $onlyFav) {
+                Label("Только избранное", systemImage: "star")
+                    .font(.subheadline)
+            }
+            .tint(Theme.accent)
+
+            Toggle(isOn: $onlyWithAI) {
+                Label("С разбором ИИ", systemImage: "sparkles")
+                    .font(.subheadline)
+            }
+            .tint(Theme.accent)
+
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ПРЕДМЕТ")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1)
+                    .foregroundColor(Theme.muted)
+
+                ScrollView {
+                    VStack(spacing: 2) {
+                        subjectFilterRow("Все предметы", value: "")
+                        ForEach(r.subjects, id: \\.self) { subject in
+                            subjectFilterRow(subject, value: subject)
+                        }
+                    }
+                }
+                .frame(maxHeight: 190)
+            }
+
+            HStack {
+                Text(activeFilterCount == 0 ? "Показаны все записи" : "Активно фильтров: \\(activeFilterCount)")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+                Spacer()
+                Button("Готово") { showFilterPanel = false }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+            }
+        }
+    }
+
+    private func subjectFilterRow(_ title: String, value: String) -> some View {
+        Button {
+            subjectFilter = value
+        } label: {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundColor(Theme.text)
+                Spacer()
+                if subjectFilter == value {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusRow: some View {
