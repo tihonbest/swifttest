@@ -435,6 +435,7 @@ struct BookReaderView: View {
     @AppStorage("booksReaderLayout") private var readerLayout = 0
     @State private var currentPage = 0
     @State private var showBookmarks = false
+    @State private var showStudyPanel = false
 
     private var isBookmarked: Bool { bookmarks.contains(currentPage) }
     private var bookmarks: [Int] {
@@ -476,10 +477,21 @@ struct BookReaderView: View {
                     }
                     .accessibilityLabel("Закладки")
                 }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showStudyPanel = true
+                    } label: {
+                        Image(systemName: "text.book.closed")
+                    }
+                    .accessibilityLabel("Заметки и ИИ по книге")
+                }
             }
             .onAppear {
                 currentPage = book.lastPage
                 store.updateProgress(book.id, page: book.lastPage)
+            }
+            .sheet(isPresented: $showStudyPanel) {
+                BookStudyPanel(book: book, page: currentPage)
             }
             .onChange(of: currentPage) { page in
                 store.updateProgress(book.id, page: page)
