@@ -645,7 +645,7 @@ private struct AIChatConversationView: View {
         let attachedImage = selectedImage
         let imageData = attachedImage.flatMap { optimizedImage($0).jpegData(compressionQuality: 0.68) }
         let visibleQuestion = question.isEmpty ? "Помоги решить задание на изображении." : question
-        isPreparingImage = true
+        isPreparingImage = imageData != nil
         inputFocused = false
 
         Task {
@@ -727,6 +727,9 @@ private struct AIChatConversationView: View {
             }
             let configuredSystem = system + "\n\n" + modeInstructions
 
+            // OCR is complete; the generation phase must not keep showing the
+            // image-recognition status for text-only prompts or completed OCR.
+            isPreparingImage = false
             aiHub.runChat(systemPrompt: configuredSystem, userPrompt: prompt) { result, error in
                 isPreparingImage = false
                 if let result = result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
