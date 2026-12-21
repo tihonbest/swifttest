@@ -35,6 +35,7 @@ final class BooksLibraryStore: ObservableObject {
 
     private let fileManager = FileManager.default
     private let metadataName = "BooksLibrary.json"
+    private var metadataLoadFailed = false
 
     private init() { load() }
 
@@ -117,7 +118,13 @@ final class BooksLibraryStore: ObservableObject {
                     lastOpenedAt: Date.distantPast
                 )
                 books.insert(book, at: 0)
-                save()
+                if !save() {
+                    books.removeAll { $0.id == book.id }
+                    try? fileManager.removeItem(at: destination)
+                    if let coverName {
+                        try? fileManager.removeItem(at: booksDirectory.appendingPathComponent(coverName))
+                    }
+                }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -126,26 +133,29 @@ final class BooksLibraryStore: ObservableObject {
 
     func updateProgress(_ id: UUID, page: Int) {
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        let previous = books[index]
         books[index].lastPage = min(max(0, page), max(0, books[index].pageCount - 1))
         books[index].lastOpenedAt = Date()
-        save()
+        if !save() { books[index] = previous }
     }
 
     func toggleFavorite(_ id: UUID) {
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        let previous = books[index]
         books[index].isFavorite.toggle()
-        save()
+        if !save() { books[index] = previous }
     }
 
     func toggleBookmark(_ id: UUID, page: Int) {
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
+        let previous = books[index]
         if books[index].bookmarks.contains(page) {
             books[index].bookmarks.removeAll { $0 == page }
         } else {
             books[index].bookmarks.append(page)
             books[index].bookmarks.sort()
         }
-        save()
+        if !save() { books[index] = previous }
     }
 
     func delete(_ book: LibraryBook) {
@@ -210,16 +220,30 @@ final class BooksLibraryStore: ObservableObject {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: metadataURL),
-              let decoded = try? JSONDecoder().decode([LibraryBook].self, from: data) else {
+        guard fileManager.fileExists(atPath: metadataURL.path) else {
             books = []
             return
         }
-        books = decoded.filter { fileManager.fileExists(atPath: fileURL(for: $0).path) }
+
+        do {
+            let data = try Data(contentsOf: metadataURL)
+            let decoded = try JSONDecoder().decode([LibraryBook].self, from: data)
+            books = decoded.filter { fileManager.fileExists(atPath: fileURL(for: $0).path) }
+            metadataLoadFailed = false
+        } catch {
+            // Never interpret a damaged index as an empty library: a later save
+            // could otherwise overwrite the only remaining catalogue of books.
+            metadataLoadFailed = true
+            errorMessage = "Не удалось прочитать каталог книг. Исходный файл сохранён без изменений: \(error.localizedDescription)"
+        }
     }
 
     @discardableResult
     private func save() -> Bool {
+        guard !metadataLoadFailed else {
+            errorMessage = "Сохранение заблокировано: каталог книг повреждён. Исходные данные не перезаписывались."
+            return false
+        }
         do {
             let data = try JSONEncoder().encode(books)
             try data.write(to: metadataURL, options: .atomic)
