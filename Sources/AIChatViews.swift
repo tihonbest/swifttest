@@ -199,6 +199,14 @@ struct AIChatListView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .alert("Не удалось сохранить переписку", isPresented: Binding(
+                get: { store.storageError != nil },
+                set: { if !$0 { store.storageError = nil } }
+            )) {
+                Button("Понятно", role: .cancel) { store.storageError = nil }
+            } message: {
+                Text(store.storageError ?? "")
+            }
             .overlay {
                 if store.chats.isEmpty {
                     VStack(spacing: 12) {
@@ -265,14 +273,6 @@ struct AIChatListView: View {
             Button("Отмена", role: .cancel) { chatToDelete = nil }
         } message: {
             Text("Переписка будет удалена с устройства.")
-        }
-        .alert("Не удалось сохранить переписку", isPresented: Binding(
-            get: { store.storageError != nil },
-            set: { if !$0 { store.storageError = nil } }
-        )) {
-            Button("Понятно", role: .cancel) { store.storageError = nil }
-        } message: {
-            Text(store.storageError ?? "")
         }
         .tint(Theme.accent)
     }
