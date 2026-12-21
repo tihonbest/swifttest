@@ -57,7 +57,7 @@ struct RootView: View {
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
     @AppStorage("accentColor") private var accentColor = 0
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("profileName") private var profileName = ""
 
     private var selectedAccent: Color {
@@ -81,7 +81,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             RecorderView()
-            if !hasCompletedOnboarding {
+            if !hasCompletedOnboardingV2 {
                 FirstLaunchOnboardingView()
                     .transition(.opacity)
                     .zIndex(2)
@@ -3362,7 +3362,7 @@ struct RecorderView: View {
                     }
                 }
         }
-        .accessibilityLabel(activeFilterCount == 0 ? "Фильтры" : "Фильтры, активных: \\(activeFilterCount)")
+        .accessibilityLabel(activeFilterCount == 0 ? "Фильтры" : "Фильтры, активных: \(activeFilterCount)")
         .popover(isPresented: $showFilterPanel, arrowEdge: .top) {
             filterPanel
                 .frame(width: 310)
@@ -3421,7 +3421,7 @@ struct RecorderView: View {
             }
 
             HStack {
-                Text(activeFilterCount == 0 ? "Показаны все записи" : "Активно фильтров: \\(activeFilterCount)")
+                Text(activeFilterCount == 0 ? "Показаны все записи" : "Активно фильтров: \(activeFilterCount)")
                     .font(.caption)
                     .foregroundColor(Theme.muted)
                 Spacer()
@@ -4512,7 +4512,7 @@ struct SettingsView: View {
     @AppStorage("cleanDays") private var cleanDays = 0
     @AppStorage("liveOn") private var liveOn = false
     @AppStorage("backupDays") private var backupDays = 7
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var onboardingStep = 0
 
     @State private var confirmFree = false
@@ -4624,7 +4624,7 @@ struct SettingsView: View {
         ) {
             Button {
                 onboardingStep = 0
-                hasCompletedOnboarding = false
+                hasCompletedOnboardingV2 = false
                 presentation.wrappedValue.dismiss()
             } label: {
                 Label("Показать приветствие", systemImage: "sparkles")
@@ -5145,7 +5145,7 @@ private struct OnboardingPage {
 }
 
 struct FirstLaunchOnboardingView: View {
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var savedStep = 0
     @State private var step = 0
     @State private var appeared = false
@@ -5309,6 +5309,6 @@ struct FirstLaunchOnboardingView: View {
 
     private func finish() {
         savedStep = 0
-        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboarding = true }
+        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboardingV2 = true }
     }
 }
