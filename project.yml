@@ -1,9 +1,8 @@
 name: Demo
 options:
   bundleIdPrefix: com.example
-  # llama.cpp b5046 XCFramework requires iOS 16.4 or newer.
   deploymentTarget:
-    iOS: "16.4"
+    iOS: "18.0"
 
 packages:
   whisper:
@@ -36,15 +35,18 @@ targets:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
         CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "46"
+        CFBundleVersion: "47"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         "UISupportedInterfaceOrientations~ipad":
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSSpeechRecognitionUsageDescription: Расшифровка речи с помощью локального Apple Speech
         NSMicrophoneUsageDescription: Запись речи для расшифровки
         NSCameraUsageDescription: Камера используется для фотографирования заданий в чате с локальным ИИ
         NSFaceIDUsageDescription: Защита записей от посторонних

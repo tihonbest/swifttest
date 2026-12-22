@@ -68,17 +68,22 @@ struct BookStudyPanel: View {
     let book: LibraryBook
     let page: Int
     let excerpt: String?
+    let close: () -> Void
     let navigate: (Int) -> Void
 
     @ObservedObject private var store = BookStudyStore.shared
     @ObservedObject private var ai = LocalAIHub.shared
-    @Environment(\.presentationMode) private var presentation
+    @State private var requestID = "book-" + UUID().uuidString
+    @State private var studySaveID = UUID()
+    @State private var savedToStudy = false
+    @State private var promptKind = "explain"
+    @State private var resultKind = "explain"
     @State private var noteTitle = ""
     @State private var noteBody = ""
     @State private var question = ""
     @State private var result = ""
     @State private var errorText: String?
-    @State private var selectedSection = 0
+    @State private var selectedSection = 1
 
     @State private var pageText = ""
     @State private var loadingPage = true
@@ -123,7 +128,7 @@ struct BookStudyPanel: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Готово") { presentation.wrappedValue.dismiss() }
+                    Button("Готово") { close() }
                 }
             }
             .alert("Не удалось выполнить запрос", isPresented: Binding(
@@ -136,6 +141,7 @@ struct BookStudyPanel: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .onDisappear { if ai.activeRecID == requestID { ai.stop() } }
         .task(id: page) {
             defer { loadingPage = false }
             if let excerpt {
@@ -253,7 +259,7 @@ struct BookStudyPanel: View {
                             Spacer()
                             Button("К стр. \(item.page + 1)") {
                                 navigate(item.page)
-                                presentation.wrappedValue.dismiss()
+                                close()
                             }.font(.caption)
                         }
                         Text(item.body)
@@ -286,10 +292,13 @@ struct BookStudyPanel: View {
             Text("ИИ получит только извлечённый текст текущей страницы, а не всю книгу. Обработка выполняется установленной локальной моделью.")
                 .font(.caption)
                 .foregroundColor(Theme.muted)
-            HStack(spacing: 8) {
-                quickPrompt("Объясни")
-                quickPrompt("Краткий конспект")
-                quickPrompt("Карточки")
+            Menu("Задание") {
+                quickPrompt("Объясни", "explain", "Объясни основные идеи и сложные термины простыми словами.")
+                quickPrompt("Краткий конспект", "summary", "Составь краткий конспект страницы.")
+                quickPrompt("Карточки", "cards", #"Создай 3–5 карточек. Верни JSON-массив [{"question":"Вопрос","answer":"Ответ"}]."#)
+                quickPrompt("Тест", "quiz", "Составь тест с вариантами и ключом ответов в конце.")
+                quickPrompt("Перевод", "explain", "Переведи на русский, а если источник на русском — на английский.")
+                quickPrompt("Разбор формул", "explain", "Объясни формулы, обозначения и промежуточные шаги.")
             }
             TextField("Например: объясни главную мысль и термины", text: $question, axis: .vertical)
                 .lineLimit(2...4)
@@ -297,8 +306,8 @@ struct BookStudyPanel: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
             Button(action: askAI) {
                 HStack {
-                    if ai.isGenerating { ProgressView().tint(.white) }
-                    Text(ai.isGenerating ? "ИИ работает…" : "Спросить ИИ")
+                    if ai.activeRecID == requestID { ProgressView().tint(.white) }
+                    Text(ai.activeRecID == requestID ? "ИИ работает…" : "Спросить ИИ")
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(.white)
@@ -308,7 +317,7 @@ struct BookStudyPanel: View {
             }
             .buttonStyle(.plain)
             .disabled(ai.isGenerating || pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if ai.isGenerating {
+            if ai.activeRecID == requestID {
                 Button("Остановить") { ai.stop() }
                     .font(.caption)
                     .foregroundColor(Theme.accent)
@@ -334,6 +343,19 @@ struct BookStudyPanel: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(Theme.accent)
                     }
+                    Button {
+                        let artifact = StudyLabArtifact(
+                            id: studySaveID, title: "Стр. \(page + 1) · \(book.title)",
+                            sourceTitle: "\(book.title) · стр. \(page + 1)", kind: resultKind,
+                            markdown: result, sourceID: "book-\(book.id.uuidString)#page=\(page + 1)"
+                        )
+                        savedToStudy = StudyLabStore.shared.save(artifact)
+                        if !savedToStudy { errorText = "Не удалось сохранить материал в учебном центре." }
+                    } label: {
+                        Label(savedToStudy ? "Сохранено в учебном центре" : "В учебный центр",
+                              systemImage: savedToStudy ? "checkmark" : "graduationcap")
+                    }
+                    .disabled(savedToStudy)
                 }
                 .padding(14)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -341,21 +363,12 @@ struct BookStudyPanel: View {
         }
     }
 
-    private func quickPrompt(_ title: String) -> some View {
+    private func quickPrompt(_ title: String, _ kind: String, _ text: String) -> some View {
         Button(title) {
-            switch title {
-            case "Объясни": question = "Объясни основные идеи и сложные термины простыми словами."
-            case "Краткий конспект": question = "Составь краткий конспект страницы: главная мысль, ключевые тезисы и вывод."
-            default: question = "Создай 5 учебных карточек в формате «Вопрос — Ответ» только по этому тексту."
-            }
+            question = text
+            promptKind = kind
         }
-        .font(.caption.weight(.medium))
-        .foregroundColor(Theme.accent)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Theme.accent.opacity(0.10), in: Capsule())
     }
-
     private func askAI() {
         let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
@@ -367,11 +380,27 @@ struct BookStudyPanel: View {
             return
         }
         result = ""
+        savedToStudy = false
+        studySaveID = UUID()
+        let kind = promptKind
         ai.runNotebookTask(
             input: "Книга: \(book.title)\nСтраница: \(page + 1)\n\n\(pageText)",
             instruction: prompt + "\n\nНе повторяй запрос. Не пересказывай его. Выполни задание по материалу. Если данных недостаточно, прямо скажи об этом. Не добавляй сведения, которых нет в тексте.",
+            requestID: requestID,
             completion: { output, error in
-                if let output { result = output }
+                if let output {
+                    if kind == "cards" {
+                        let cards = StudyReviewParser.parseGenerated(output)
+                        guard !cards.isEmpty else {
+                            errorText = "Модель не вернула полные карточки."
+                            return
+                        }
+                        result = StudyReviewParser.markdown(for: cards)
+                    } else {
+                        result = output
+                    }
+                    resultKind = kind
+                }
                 if let error { errorText = error }
             }
         )

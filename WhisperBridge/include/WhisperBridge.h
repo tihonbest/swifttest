@@ -11,7 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)init NS_UNAVAILABLE;
 
-- (NSArray<NSDictionary<NSString *, id> *> *)transcribeSamples:(const float *)samples
+- (nullable NSArray<NSDictionary<NSString *, id> *> *)transcribeSamples:(const float *)samples
                                                          count:(int32_t)count
                                                       language:(NSString *)language
                                                        threads:(NSInteger)threads;

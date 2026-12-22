@@ -167,6 +167,59 @@ enum StudyReviewParser {
         }
     }
 
+    private struct GeneratedCard: Decodable {
+        let question: String
+        let answer: String
+    }
+
+    // Decode complete card objects independently. A truncated final card does not
+    // invalidate earlier objects, and JSONDecoder handles escaping and Unicode.
+    static func parseGenerated(_ response: String) -> [StudyReviewCard] {
+        var objects: [GeneratedCard] = []
+        var start: String.Index?
+        var quoted = false
+        var escaped = false
+        for index in response.indices {
+            let character = response[index]
+            if quoted {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    quoted = false
+                }
+            } else if character == "{" {
+                start = index
+            } else if character == "\"", start != nil {
+                quoted = true
+            } else if character == "}", let objectStart = start {
+                let data = Data(response[objectStart...index].utf8)
+                if let card = try? JSONDecoder().decode(GeneratedCard.self, from: data) {
+                    objects.append(card)
+                }
+                start = nil
+            }
+        }
+
+        var seen = Set<String>()
+        var cards: [StudyReviewCard] = []
+        for object in objects {
+            let question = clean(object.question)
+            let answer = clean(object.answer)
+            guard !question.isEmpty, !answer.isEmpty,
+                  seen.insert(question.lowercased()).inserted else { continue }
+            cards.append(StudyReviewCard(index: cards.count, question: question, answer: answer))
+        }
+        return cards.isEmpty ? parse(response) : cards
+    }
+
+    static func markdown(for cards: [StudyReviewCard]) -> String {
+        cards.enumerated().map { position, card in
+            "### Карточка \(position + 1)\n**Вопрос:** \(card.question)\n**Ответ:** \(card.answer)"
+        }.joined(separator: "\n\n")
+    }
+
     private static func isCardHeading(_ line: String) -> Bool {
         let value = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard value.contains("карточка") else { return false }
@@ -200,9 +253,28 @@ struct WorkspaceLayout {
     let width: CGFloat
     let detail: Bool
     let focus: Bool
+    var sidebarHidden = false
     var compact: Bool { width < 600 }
     var showsList: Bool { !focus && (!compact || !detail) }
-    var showsSidebar: Bool { showsList && width >= 960 }
+    var showsSidebar: Bool { showsList && width >= 960 && !sidebarHidden }
     var showsDetail: Bool { !compact || detail || focus }
     var listWidth: CGFloat { compact ? width : min(310, max(240, width * 0.31)) }
+}
+
+enum TranscriptOverlap {
+    static func removeRepeatedPrefix(previous: String, next: String) -> String {
+        let older = previous.split(whereSeparator: \.isWhitespace)
+        let newer = next.split(whereSeparator: \.isWhitespace)
+        let limit = min(8, older.count, newer.count)
+        guard limit >= 2 else { return next }
+        func normalized(_ word: Substring) -> String {
+            word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        }
+        for count in stride(from: limit, through: 2, by: -1) {
+            let tail = older.suffix(count).map(normalized)
+            guard tail.allSatisfy({ !$0.isEmpty }), tail == newer.prefix(count).map(normalized) else { continue }
+            return newer.dropFirst(count).joined(separator: " ")
+        }
+        return next
+    }
 }
