@@ -213,3 +213,67 @@ private final class InkSurface: UIView, PKCanvasViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) { alignPaper() }
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { save?(canvasView.drawing) }
 }
+
+struct NotebookOverview: View {
+    let notebook: Notebook
+    let current: UUID?
+    let select: (UUID) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 16)], spacing: 22) {
+                    ForEach(notebook.pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) ||
+                        $0.recognizedText.localizedCaseInsensitiveContains(query) }) { page in
+                        Button {
+                            select(page.id)
+                            dismiss()
+                        } label: {
+                            VStack {
+                                InkThumbnail(notebookID: notebook.id, page: page)
+                                    .overlay(RoundedRectangle(cornerRadius: 5)
+                                        .stroke(current == page.id ? Theme.accent : Theme.line, lineWidth: current == page.id ? 3 : 1))
+                                Text(page.title).font(.caption.weight(.medium)).lineLimit(1)
+                            }
+                        }
+                    }
+                }.padding()
+            }
+            .background(Theme.bg)
+            .navigationTitle("Страницы")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Страница или распознанный текст")
+            .toolbar { Button("Готово") { dismiss() } }
+        }
+    }
+}
+
+private struct InkThumbnail: View {
+    let notebookID: UUID
+    let page: NotebookPage
+    @State private var thumbnail: UIImage?
+    var body: some View {
+        Color.white.aspectRatio(840.0/1188.0, contentMode: .fit)
+            .overlay {
+                if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFit() }
+                else { ProgressView() }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .task(id: page.id) {
+                guard !Task.isCancelled, thumbnail == nil else { return }
+                let drawing = NotebookStore.shared.drawing(notebookID: notebookID, pageID: page.id)
+                let size = NotebookPDFExporter.sheetSize(drawing)
+                let rect = CGRect(origin: .zero, size: size)
+                let format = UIGraphicsImageRendererFormat()
+                format.opaque = true
+                format.scale = 320 / max(size.width, size.height)
+                UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                    thumbnail = UIGraphicsImageRenderer(size: size, format: format).image {
+                        NotebookPDFExporter.drawPaper(page.paperStyle, in: $0.cgContext, rect: rect)
+                        drawing.image(from: rect, scale: format.scale).draw(in: rect)
+                    }
+                }
+            }
+    }
+}

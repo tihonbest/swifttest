@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import UniformTypeIdentifiers
 import UIKit
 import UserNotifications
 import LocalAuthentication
@@ -724,9 +725,18 @@ enum WavTools {
             throw NSError(domain: "RecorderApp.WAV", code: 6,
                           userInfo: [NSLocalizedDescriptionKey: "Нет аудиочастей для объединения."])
         }
-        if FileManager.default.fileExists(atPath: out.path) {
-            try FileManager.default.removeItem(at: out)
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? fm.removeItem(at: staging) }
+        try writeMerged(parts, into: staging)
+        if fm.fileExists(atPath: out.path) {
+            _ = try fm.replaceItemAt(out, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: out)
         }
+    }
+
+    private static func writeMerged(_ parts: [URL], into out: URL) throws {
         let output = try AVAudioFile(forWriting: out, settings: settings)
 
         for part in parts {
@@ -1046,7 +1056,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var language: String { ud.string(forKey: "lang") ?? "ru" }
     var chunkMinutes: Int {
         let v = ud.integer(forKey: "chunk")
-        return v == 0 ? 10 : v
+        return v == 0 ? 2 : v
     }
     var modelID: String { ud.string(forKey: "modelID") ?? "base" }
     var autoTranscribe: Bool { ud.object(forKey: "auto") as? Bool ?? true }
@@ -1852,11 +1862,15 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if playingID == id { stopPlay() }
         queue.removeAll { $0 == id }
         queueCount = queue.count
-        try? FileManager.default.removeItem(at: Store.wav(id))
-        try? FileManager.default.removeItem(at: Store.txt(id))
-        try? FileManager.default.removeItem(at: Store.json(id))
-        try? FileManager.default.removeItem(at: Store.backupDir(id))
-        status = "Запись удалена"
+        let fm = FileManager.default
+        do {
+            for file in [Store.backupDir(id), Store.wav(id), Store.txt(id), Store.json(id)] where fm.fileExists(atPath: file.path) {
+                try fm.removeItem(at: file)
+            }
+            status = "Запись удалена"
+        } catch {
+            status = "Не удалось удалить все файлы записи. Проверь доступ к хранилищу."
+        }
         reload()
     }
 
@@ -3184,6 +3198,8 @@ struct RecorderView: View {
     @State private var showSettings = false
     @State private var showNotebooks = false
     @State private var showBooks = false
+    @State private var importAudio = false
+    @State private var importing = false
     @State private var showAIChat = false
     @State private var showFilterPanel = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -3324,6 +3340,9 @@ struct RecorderView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack {
                         Menu {
+                            Button { importAudio = true } label: {
+                                Label("Импорт записи WAV", systemImage: "square.and.arrow.down")
+                            }.disabled(importing)
                             NavigationLink(destination: StudyLibraryView(recordings: r.recs)) {
                                 Label("Учебные материалы", systemImage: "books.vertical")
                             }
@@ -3354,6 +3373,33 @@ struct RecorderView: View {
         .fullScreenCover(isPresented: $showNotebooks) {
             NotebookLibraryView()
         }
+        .fileImporter(isPresented: $importAudio, allowedContentTypes: [.wav]) { result in
+            guard case .success(let url) = result else { return }
+            importing = true
+            r.status = "Импорт записи…"
+            Task {
+                defer { importing = false }
+                do {
+                    let staged = try await RecordingTransfer.stage(url)
+                    defer { try? FileManager.default.removeItem(at: staged) }
+                    let fm = FileManager.default
+                    var date = Date().addingTimeInterval(-1)
+                    while true {
+                        let id = Fmt.file.string(from: date)
+                        if ![Store.wav(id), Store.txt(id), Store.json(id), Store.backupDir(id)].contains(where: { fm.fileExists(atPath: $0.path) }) {
+                            try fm.moveItem(at: staged, to: Store.wav(id))
+                            r.reload()
+                            r.updateMeta(id) { $0.title = url.deletingPathExtension().lastPathComponent }
+                            r.status = "Запись импортирована"
+                            break
+                        }
+                        date = date.addingTimeInterval(-1)
+                    }
+                } catch {
+                    r.status = "Импорт не удался. Выбери WAV из Рекордера (моно, 16 кГц)."
+                }
+            }
+        }
         .fullScreenCover(isPresented: $showBooks) {
             BooksLibraryView()
         }
@@ -3380,7 +3426,7 @@ struct RecorderView: View {
     private var bottomNavigationBar: some View {
         HStack(spacing: 0) {
             bottomNavigationItem(title: "Записи", symbol: "waveform", selected: true) {}
-            bottomNavigationItem(title: "Папки", symbol: "folder", selected: false) {
+            bottomNavigationItem(title: "Конспекты", symbol: "pencil.and.outline", selected: false) {
                 showNotebooks = true
             }
             Button {
@@ -3900,6 +3946,11 @@ struct DetailView: View {
                     }
                     .disabled((item?.text ?? "").isEmpty)
 
+                    if item?.hasAudio == true {
+                        Button { shareItem = ShareItem(url: Store.wav(id)) } label: {
+                            Label("Аудиозапись WAV · AirDrop", systemImage: "waveform")
+                        }
+                    }
                     Menu {
                         Button("Текст (.txt)") { share("txt") }
                         Button("Субтитры (.srt)") { share("srt") }
@@ -4587,7 +4638,7 @@ struct SettingsView: View {
     @AppStorage("lang") private var lang = "ru"
     @AppStorage("auto") private var auto = true
     @AppStorage("tsInTxt") private var tsInTxt = false
-    @AppStorage("chunk") private var chunk = 10
+    @AppStorage("chunk") private var chunk = 2
     @AppStorage("haptics") private var haptics = true
     @AppStorage("lock") private var lock = false
     @AppStorage("threads") private var threads = 0
@@ -5078,7 +5129,7 @@ struct SettingsView: View {
         Section(header: Text("Запись"), footer: Text(recordFootnote)) {
             Toggle("Расшифровка на лету", isOn: $liveOn)
             Picker("Длина резервной части", selection: $chunk) {
-                ForEach([5, 10, 15, 30], id: \.self) { m in
+                ForEach([2, 5, 10, 15, 30], id: \.self) { m in
                     Text("\(m) мин").tag(m)
                 }
             }
@@ -5404,5 +5455,27 @@ struct FirstLaunchOnboardingView: View {
     private func finish() {
         savedStep = 0
         withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboardingV2 = true }
+    }
+}
+
+private enum RecordingTransfer {
+    static func stage(_ url: URL) async throws -> URL {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        let copy = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        do {
+            try fm.copyItem(at: url, to: copy)
+            let file = try AVAudioFile(forReading: copy)
+            guard file.length > 0, file.processingFormat.sampleRate == 16000,
+                  file.processingFormat.channelCount == 1,
+                  file.fileFormat.commonFormat == .pcmFormatInt16 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return copy
+        } catch {
+            try? fm.removeItem(at: copy)
+            throw error
+        }
     }
 }

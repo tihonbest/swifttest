@@ -606,7 +606,9 @@ struct BookReaderView: View {
                 store.updateProgress(book.id, page: currentPage)
             }
             .sheet(isPresented: $showStudyPanel) {
-                BookStudyPanel(book: book, page: currentPage)
+                BookStudyPanel(book: book, page: currentPage) { target in
+                    if target >= 0 && target < book.pageCount { currentPage = target }
+                }
             }
             .onChange(of: currentPage) { page in
                 store.updateProgress(book.id, page: page)

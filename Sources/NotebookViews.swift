@@ -218,7 +218,8 @@ final class NotebookStore: ObservableObject {
         do {
             // Selecting another page also updates the SwiftUI binding. Avoid treating
             // that initial load as a real edit or clearing its saved OCR text.
-            guard self.drawing(notebookID: notebookID, pageID: pageID) != drawing else { return }
+            guard self.drawing(notebookID: notebookID, pageID: pageID) != drawing,
+                  !unreadableDrawings.contains(key) else { return }
 
             let data = drawing.dataRepresentation()
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
@@ -454,6 +455,9 @@ struct NotebookEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
+    @State private var overview = false
+    @State private var focus = false
+    @State private var reloadInk = UUID()
     @State private var linkedBook: LibraryBook?
     @State private var selectedPageID: UUID?
     @State private var drawing = PKDrawing()
@@ -482,6 +486,7 @@ struct NotebookEditorView: View {
         NavigationView {
             VStack(spacing: 0) {
                 if let notebook = notebook {
+                    if !focus {
                     HStack(spacing: 12) {
                         TextField("Название конспекта", text: $title)
                             .font(Theme.serif(21, .bold))
@@ -637,12 +642,11 @@ struct NotebookEditorView: View {
                     .padding(.vertical, 10)
 
                     HStack {
-                        Menu {
-                            ForEach(notebook.pages) { p in
-                                Button(p.title) { selectPage(p.id) }
-                            }
-                        } label: {
-                            Label(page?.title ?? "Страница", systemImage: "doc.plaintext")
+                        Button { overview = true } label: {
+                            Label(page?.title ?? "Страницы", systemImage: "square.grid.2x2")
+                        }.lineLimit(1)
+                        .sheet(isPresented: $overview) {
+                            NotebookOverview(notebook: notebook, current: selectedPageID, select: selectPage)
                         }
                         Spacer()
                         Text("\(notebook.pages.firstIndex(where: { $0.id == selectedPageID }).map { $0 + 1 } ?? 1) из \(notebook.pages.count)")
@@ -658,6 +662,7 @@ struct NotebookEditorView: View {
                     .padding(.vertical, 8)
                     .background(Theme.surface)
 
+                    }
                     if let id = selectedPageID {
                         InkDesk(initial: drawing, paper: paperStyle) { value in
                             store.save(value, notebookID: notebookID, pageID: id)
@@ -666,7 +671,7 @@ struct NotebookEditorView: View {
                                 recognizedText = ""
                                 assistantResult = ""
                             }
-                        }.id(id)
+                        }.id(id.uuidString + reloadInk.uuidString)
                     }
                 } else {
                     Text("Конспект не найден.")
@@ -681,6 +686,11 @@ struct NotebookEditorView: View {
                         store.rename(notebookID, title: title)
                         dismiss()
                     }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { focus.toggle() } label: {
+                        Image(systemName: focus ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }.accessibilityLabel(focus ? "Вернуть панели" : "Увеличить рабочую область")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if let bookID = notebook?.sourceBook,
@@ -705,7 +715,7 @@ struct NotebookEditorView: View {
                 selectPage(notebook.pages.first(where: { $0.id.uuidString == saved })?.id ?? notebook.pages.first?.id)
             }
         }
-        .fullScreenCover(item: $linkedBook, onDismiss: { selectPage(selectedPageID) }) { book in
+        .fullScreenCover(item: $linkedBook, onDismiss: { selectPage(selectedPageID); reloadInk = UUID() }) { book in
             BookReaderView(book: book)
         }
         .sheet(isPresented: $showRecognizedText) {

@@ -499,6 +499,9 @@ struct StudyLabView: View {
     @State private var generatedArtifactID: UUID?
     @State private var errorText: String?
     @State private var savedItemToDelete: StudyLabArtifact?
+    @ObservedObject private var bookNotes = BookStudyStore.shared
+    @ObservedObject private var books = BooksLibraryStore.shared
+    @State private var exam: PracticeExam?
     @State private var reviewArtifact: StudyLabArtifact?
 
     private var sources: [StudyLabSource] {
@@ -527,7 +530,14 @@ struct StudyLabView: View {
             )
         }
 
-        return recordingSources + notebookSources
+        let readingSources = books.books.compactMap { book -> StudyLabSource? in
+            let notes = bookNotes.items(for: book.id).sorted { $0.page < $1.page }
+            guard !notes.isEmpty else { return nil }
+            let text = notes.map { "Стр. \($0.page + 1) · \($0.title)\n\($0.body)" }.joined(separator: "\n\n")
+            return StudyLabSource(id: "book-" + book.id.uuidString, title: book.title,
+                                    subtitle: "Заметки к книге · \(notes.count)", text: text)
+        }
+        return readingSources + recordingSources + notebookSources
     }
 
     private var selectedSource: StudyLabSource? {
@@ -539,6 +549,7 @@ struct StudyLabView: View {
         case "explain": return "Объяснение"
         case "concepts": return "Ключевые понятия"
         case "cards": return "Карточки"
+        case "exam": return "Экзамен"
         case "quiz": return "Проверочный тест"
         default: return "Конспект"
         }
@@ -617,6 +628,9 @@ struct StudyLabView: View {
         } message: {
             Text("Материал будет удалён из библиотеки лаборатории.")
         }
+        .fullScreenCover(item: $exam) { session in
+            PracticeExamView(session: session)
+        }
         .sheet(item: $reviewArtifact) { artifact in
             StudyReviewSessionView(artifact: artifact)
         }
@@ -693,6 +707,7 @@ struct StudyLabView: View {
                 taskTile("Объяснение", subtitle: "Простыми словами", icon: "lightbulb", value: "explain")
                 taskTile("Карточки", subtitle: "Вопрос — ответ", icon: "rectangle.on.rectangle", value: "cards")
                 taskTile("Тест", subtitle: "Проверь знания", icon: "checkmark.seal", value: "quiz")
+                taskTile("Экзамен", subtitle: "Без подсказок", icon: "checklist", value: "exam")
                 taskTile("Понятия", subtitle: "Термины и определения", icon: "books.vertical", value: "concepts")
             }
         }
@@ -772,6 +787,14 @@ struct StudyLabView: View {
                 .font(Theme.serif(21, .bold))
                 .foregroundColor(Theme.text)
 
+            if selectedKind == "cards" {
+                let cards = StudyReviewParser.parse(generatedMarkdown)
+                if !cards.isEmpty {
+                    Button("Начать экзамен") { exam = PracticeExam(cards: cards.shuffled()) }
+                        .buttonStyle(.borderedProminent)
+                    QuestionMap(title: generatedSourceTitle, cards: cards)
+                }
+            }
             NotebookMarkdownView(markdown: generatedMarkdown)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -920,22 +943,115 @@ struct StudyLabView: View {
             instruction = "Объясни материал простыми словами, как внимательный преподаватель. Сохрани точность терминов, добавь последовательные пояснения и один короткий пример только если он следует из материала. Не выдумывай факты. Если в источнике есть пробелы, прямо укажи на них."
         case "concepts":
             instruction = "Выдели ключевые понятия из исходного материала. Для каждого дай точное определение, затем кратко объясни, как понятия связаны. Не добавляй термины, которых нет в материале, если не помечаешь их как дополнительное пояснение."
-        case "cards":
-            instruction = "Создай 8–12 учебных карточек по исходному материалу. Строго используй формат Markdown: ### Карточка 1, **Вопрос:** ..., **Ответ:** .... От простых вопросов к более сложным. Один вопрос — одна проверяемая идея. Не добавляй сведения, которых нет в источнике."
+        case "cards", "exam":
+            instruction = "Каждая карточка занимает три строки. Заголовок, вопрос и ответ начинай с новой строки. Создай 8–12 учебных карточек по исходному материалу. Строго используй формат Markdown: ### Карточка 1, **Вопрос:** ..., **Ответ:** .... От простых вопросов к более сложным. Один вопрос — одна проверяемая идея. Не добавляй сведения, которых нет в источнике."
         case "quiz":
             instruction = "Составь проверочный тест из 8 вопросов по исходному материалу. Используй нумерованный список и четыре варианта ответа А–Г для каждого вопроса. В конце создай отдельный раздел «Ответы и объяснения». Правильные ответы должны опираться только на источник. Не раскрывай ответ сразу после вопроса."
         default:
             instruction = "Создай ясный структурированный конспект по исходному материалу: заголовок, основные идеи, важные факты, определения и вывод. Убери повторы и лишние слова, но не теряй важные детали. Не выдумывай сведения. Используй Markdown."
         }
 
+        let requested = selectedKind
         aiHub.runNotebookTask(input: material, instruction: instruction) { result, error in
             if let result = result {
+                selectedKind = requested
+                if requested == "exam" {
+                    let cards = StudyReviewParser.parse(result)
+                    guard !cards.isEmpty else {
+                        errorText = "Не удалось выделить вопросы и ответы. Повтори генерацию."
+                        return
+                    }
+                    exam = PracticeExam(cards: cards.shuffled())
+                    return
+                }
                 generatedMarkdown = result
                 generatedTitle = "\(source.title) · \(kindTitle)"
             }
             if let error = error {
                 errorText = error
             }
+        }
+    }
+}
+
+private struct PracticeExam: Identifiable {
+    let id = UUID()
+    let cards: [StudyReviewCard]
+}
+
+private struct PracticeExamView: View {
+    let session: PracticeExam
+    @Environment(\.dismiss) private var dismiss
+    @State private var answers: [String: String] = [:]
+    @State private var checked = Set<String>()
+    @State private var finished = false
+    @State private var confirm = false
+    @State private var exiting = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if finished {
+                    Text("Самопроверка · зачтено \(checked.count) из \(session.cards.count)")
+                        .font(Theme.serif(22, .bold))
+                    Text("Сравни свои ответы с ответами модели. При сомнениях сверься с исходным материалом.")
+                        .font(.subheadline)
+                }
+                ForEach(session.cards) { card in
+                    Section {
+                        Text(card.question).font(Theme.serif(18, .bold))
+                        if finished {
+                            Text(answers[card.id, default: ""].isEmpty ? "Без ответа" : answers[card.id, default: ""])
+                            Text("Ответ модели").font(.caption).foregroundColor(.secondary)
+                            Text(card.answer)
+                            Toggle("Зачесть", isOn: Binding(get: { checked.contains(card.id) }, set: { value in
+                                if value { checked.insert(card.id) } else { checked.remove(card.id) }
+                            }))
+                        } else {
+                            TextField("Твой ответ", text: Binding(get: { answers[card.id] ?? "" },
+                                set: { answers[card.id] = $0 }), axis: .vertical)
+                                .lineLimit(2...10)
+                        }
+                    }
+                }
+                if !finished {
+                    Button("Завершить экзамен") { confirm = true }
+                        .confirmationDialog("Закончить и показать ответы?", isPresented: $confirm, titleVisibility: .visible) {
+                            Button("Показать ответы") { finished = true }
+                        }
+                }
+            }
+            .navigationTitle(finished ? "Проверка" : "Экзамен")
+            .toolbar {
+                Button(finished ? "Готово" : "Выйти") {
+                    if finished { dismiss() } else { exiting = true }
+                }.confirmationDialog("Выйти без сохранения ответов?", isPresented: $exiting, titleVisibility: .visible) {
+                    Button("Выйти", role: .destructive) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct QuestionMap: View {
+    let title: String
+    let cards: [StudyReviewCard]
+    var body: some View {
+        DisclosureGroup("Карта вопросов") {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.headline).padding(10).background(Theme.accentSoft, in: Capsule())
+                ForEach(cards) { card in
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Theme.accent).frame(width: 2)
+                        Rectangle().fill(Theme.accent).frame(width: 18, height: 2)
+                        DisclosureGroup(card.question) {
+                            Text(card.answer).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        }
+                        .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.vertical, 4)
+                    }.padding(.leading, 14)
+                }
+            }.padding(.top, 8)
         }
     }
 }

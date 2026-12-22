@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import Vision
 
 // MARK: - Учебная работа с книгой
 
@@ -63,6 +64,7 @@ final class BookStudyStore: ObservableObject {
 struct BookStudyPanel: View {
     let book: LibraryBook
     let page: Int
+    let navigate: (Int) -> Void
 
     @ObservedObject private var store = BookStudyStore.shared
     @ObservedObject private var ai = LocalAIHub.shared
@@ -74,10 +76,27 @@ struct BookStudyPanel: View {
     @State private var errorText: String?
     @State private var selectedSection = 0
 
-    private var pageText: String {
-        guard let document = PDFDocument(url: BooksLibraryStore.shared.fileURL(for: book)),
-              let pdfPage = document.page(at: page) else { return "" }
-        return String((pdfPage.string ?? "").prefix(6500))
+    @State private var pageText = ""
+    @State private var loadingPage = true
+    @State private var scanned = false
+
+    nonisolated private static func extract(_ url: URL, index: Int) async throws -> (String, Bool) {
+        guard let pdf = PDFDocument(url: url), let page = pdf.page(at: index) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let text = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { return (String(text.prefix(6500)), false) }
+        try Task.checkCancellation()
+        let box = page.bounds(for: .cropBox)
+        let ratio = 1800 / max(1, max(box.width, box.height))
+        let size = CGSize(width: box.width * ratio, height: box.height * ratio)
+        guard let image = page.thumbnail(of: size, for: .cropBox).cgImage else { return ("", true) }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["ru-RU", "en-US"]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return (String(lines.joined(separator: "\n").prefix(6500)), true)
     }
 
     private var notes: [BookStudyEntry] { store.items(for: book.id) }
@@ -113,6 +132,16 @@ struct BookStudyPanel: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .task(id: page) {
+            defer { loadingPage = false }
+            do {
+                let extracted = try await Self.extract(BooksLibraryStore.shared.fileURL(for: book), index: page)
+                pageText = extracted.0
+                scanned = extracted.1
+            } catch {
+                if !Task.isCancelled { errorText = "Не удалось прочитать страницу." }
+            }
+        }
         .onChange(of: store.storageError) { value in
             if let value { errorText = value }
         }
@@ -126,7 +155,17 @@ struct BookStudyPanel: View {
             Text("Страница \(page + 1) · Материал обрабатывается локально")
                 .font(.caption)
                 .foregroundColor(Theme.muted)
-            if pageText.isEmpty {
+            if loadingPage {
+                ProgressView("Извлекаю текст…")
+            } else if !pageText.isEmpty {
+                DisclosureGroup(scanned ? "Текст скана · проверь распознавание" : "Текст для ИИ") {
+                    TextEditor(text: $pageText).frame(height: 145)
+                    Button("Вставить в заметку") {
+                        noteBody += (noteBody.isEmpty ? "" : "\n") + pageText
+                        selectedSection = 0
+                    }
+                }
+            } else {
                 Label("В этой странице PDF нет извлекаемого текста. Можно добавить заметку вручную.", systemImage: "info.circle")
                     .font(.caption)
                     .foregroundColor(Theme.muted)
@@ -202,7 +241,10 @@ struct BookStudyPanel: View {
                         HStack {
                             Text(item.title).font(.headline).foregroundColor(Theme.text)
                             Spacer()
-                            Text("стр. \(item.page + 1)").font(.caption2).foregroundColor(Theme.muted)
+                            Button("К стр. \(item.page + 1)") {
+                                navigate(item.page)
+                                presentation.wrappedValue.dismiss()
+                            }.font(.caption)
                         }
                         Text(item.body)
                             .font(Theme.serif(15))
@@ -266,7 +308,7 @@ struct BookStudyPanel: View {
                     Text("Ответ")
                         .font(Theme.serif(20, .bold))
                         .foregroundColor(Theme.text)
-                    Text(result)
+                    NotebookMarkdownView(markdown: result)
                         .font(Theme.serif(16))
                         .foregroundColor(Theme.text)
                         .textSelection(.enabled)
