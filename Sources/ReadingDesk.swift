@@ -86,6 +86,7 @@ struct BookNavigator: View {
     let count: Int
     @Binding var page: Int
     let bookmarks: [Int]
+    let chapters: [BookChapter]
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var number = ""
@@ -102,6 +103,19 @@ struct BookNavigator: View {
                         .disabled((Int(number) ?? 0) < 1 || (Int(number) ?? 0) > count)
                 }
                 if term.isEmpty {
+                    if !chapters.isEmpty {
+                        Section("Оглавление") {
+                            ForEach(chapters) { chapter in
+                                Button { jump(chapter.page) } label: {
+                                    HStack {
+                                        Text(chapter.title).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        Text(String(chapter.page + 1)).foregroundColor(.secondary)
+                                    }.padding(.leading, CGFloat(min(chapter.depth, 4)) * 12)
+                                }
+                            }
+                        }
+                    }
                     Section("Закладки") {
                         if bookmarks.isEmpty { Text("Добавь закладку в панели чтения.").foregroundColor(.secondary) }
                         ForEach(bookmarks.sorted(), id: \.self) { i in
@@ -149,4 +163,50 @@ struct BookNavigator: View {
         page = index
         dismiss()
     }
+}
+
+@MainActor
+final class ReadingSelection: ObservableObject {
+    weak var view: PDFView?
+
+    func quote() -> BookStudyEntry? {
+        guard let selection = view?.currentSelection, selection.pages.count == 1,
+              let page = selection.pages.first, let doc = view?.document,
+              let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        let index = doc.index(for: page)
+        guard index >= 0, index < doc.pageCount else { return nil }
+        let lines = selection.selectionsByLine().map { $0.bounds(for: page) }
+            .filter { !$0.isNull && !$0.isEmpty && !$0.isInfinite }
+        guard !lines.isEmpty else { return nil }
+        return BookStudyEntry(page: index, title: "Цитата · с. \(index + 1)", body: text, kind: "quote", highlights: lines)
+    }
+
+    func chapters() -> [BookChapter] {
+        guard let doc = view?.document, let root = doc.outlineRoot else { return [] }
+        var result: [BookChapter] = []
+        var visited = Set<ObjectIdentifier>()
+        func visit(_ node: PDFOutline, depth: Int) {
+            guard depth < 10, visited.count < 1500, visited.insert(ObjectIdentifier(node)).inserted else { return }
+            if let page = (node.destination ?? (node.action as? PDFActionGoTo)?.destination)?.page,
+               let title = node.label, !title.isEmpty {
+                let index = doc.index(for: page)
+                if index >= 0 && index < doc.pageCount {
+                    result.append(BookChapter(title: title, page: index, depth: max(0, depth - 1)))
+                }
+            }
+            for i in 0..<min(1500, node.numberOfChildren) {
+                if let child = node.child(at: i) { visit(child, depth: depth + 1) }
+            }
+        }
+        visit(root, depth: 0)
+        return result
+    }
+}
+
+struct BookChapter: Identifiable {
+    let id = UUID()
+    let title: String
+    let page: Int
+    let depth: Int
 }

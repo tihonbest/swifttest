@@ -4,15 +4,6 @@ import Vision
 
 // MARK: - Учебная работа с книгой
 
-struct BookStudyEntry: Codable, Identifiable {
-    var id = UUID()
-    var page: Int
-    var title: String
-    var body: String
-    var kind: String
-    var createdAt = Date()
-}
-
 @MainActor
 final class BookStudyStore: ObservableObject {
     static let shared = BookStudyStore()
@@ -24,10 +15,14 @@ final class BookStudyStore: ObservableObject {
             .appendingPathComponent("BookStudyNotes.json")
     }
 
+    private var unreadable = false
     private init() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([String: [BookStudyEntry]].self, from: data) {
-            entries = decoded
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        do {
+            entries = try JSONDecoder().decode([String: [BookStudyEntry]].self, from: Data(contentsOf: fileURL))
+        } catch {
+            unreadable = true
+            storageError = "Не удалось открыть заметки. Исходный файл сохранён."
         }
     }
 
@@ -36,24 +31,32 @@ final class BookStudyStore: ObservableObject {
     }
 
     func add(_ entry: BookStudyEntry, to bookID: UUID) {
-        entries[bookID.uuidString, default: []].insert(entry, at: 0)
-        persist()
+        var next = entries
+        next[bookID.uuidString, default: []].insert(entry, at: 0)
+        persist(next)
     }
 
     func delete(_ entry: BookStudyEntry, from bookID: UUID) {
-        entries[bookID.uuidString]?.removeAll { $0.id == entry.id }
-        persist()
+        var next = entries
+        next[bookID.uuidString]?.removeAll { $0.id == entry.id }
+        persist(next)
     }
 
     func removeAll(for bookID: UUID) {
-        entries.removeValue(forKey: bookID.uuidString)
-        persist()
+        var next = entries
+        next.removeValue(forKey: bookID.uuidString)
+        persist(next)
     }
 
-    private func persist() {
+    private func persist(_ next: [String: [BookStudyEntry]]) {
+        guard !unreadable else {
+            storageError = "Сохранение приостановлено, чтобы не перезаписать повреждённый файл заметок."
+            return
+        }
         do {
-            let data = try JSONEncoder().encode(entries)
+            let data = try JSONEncoder().encode(next)
             try data.write(to: fileURL, options: .atomic)
+            entries = next
             storageError = nil
         } catch {
             storageError = "Не удалось сохранить заметки к книге. Проверь свободное место и доступ к хранилищу."
@@ -64,6 +67,7 @@ final class BookStudyStore: ObservableObject {
 struct BookStudyPanel: View {
     let book: LibraryBook
     let page: Int
+    let excerpt: String?
     let navigate: (Int) -> Void
 
     @ObservedObject private var store = BookStudyStore.shared
@@ -134,6 +138,11 @@ struct BookStudyPanel: View {
         .navigationViewStyle(StackNavigationViewStyle())
         .task(id: page) {
             defer { loadingPage = false }
+            if let excerpt {
+                pageText = String(excerpt.prefix(6500))
+                selectedSection = 1
+                return
+            }
             do {
                 let extracted = try await Self.extract(BooksLibraryStore.shared.fileURL(for: book), index: page)
                 pageText = extracted.0
@@ -219,6 +228,7 @@ struct BookStudyPanel: View {
                     body: body,
                     kind: "note"
                 ), to: book.id)
+                guard store.storageError == nil else { errorText = store.storageError; return }
                 noteTitle = ""
                 noteBody = ""
             } label: {
@@ -251,7 +261,7 @@ struct BookStudyPanel: View {
                             .foregroundColor(Theme.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         HStack {
-                            Text(item.kind == "ai" ? "Материал ИИ" : "Личная заметка")
+                            Text(item.kind == "ai" ? "Материал ИИ" : (item.kind == "quote" ? "Цитата" : "Личная заметка"))
                                 .font(.caption2).foregroundColor(Theme.muted)
                             Spacer()
                             Button(role: .destructive) {

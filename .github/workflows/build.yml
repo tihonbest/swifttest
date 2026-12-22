@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test reading, notebook migration and study cards
+        run: |
+          swiftc Sources/StudyModels.swift Tests/main.swift -o "$RUNNER_TEMP/StudyChecks"
+          "$RUNNER_TEMP/StudyChecks"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

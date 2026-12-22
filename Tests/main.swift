@@ -1,0 +1,48 @@
+import Foundation
+
+let encoder = JSONEncoder()
+let decoder = JSONDecoder()
+let old = Data("""
+{"id":"00000000-0000-0000-0000-000000000001","title":"Физика","createdAt":0,"updatedAt":1,
+"paperStyle":"grid","pages":[{"title":"Оптика","recognizedText":"Линза"}]}
+""".utf8)
+var notebook = try decoder.decode(Notebook.self, from: old)
+precondition(notebook.sourceBook == nil && notebook.sourcePages == nil)
+precondition(notebook.pages[0].recognizedText == "Линза")
+let pageID = notebook.pages[0].id
+notebook.sourceBook = UUID()
+notebook.sourcePages = ["14": pageID]
+let reopened = try decoder.decode(Notebook.self, from: encoder.encode(notebook))
+precondition(reopened == notebook && reopened.sourcePages?["14"] == pageID)
+
+var book = LibraryBook(id: UUID(), fileName: "book.pdf", title: "Test", author: "",
+                       pageCount: 1, lastPage: 0, isFavorite: false, bookmarks: [],
+                       addedAt: Date(), lastOpenedAt: .distantPast)
+precondition(book.progress == 0)
+book.lastOpenedAt = Date()
+precondition(book.progress == 1)
+book.pageCount = 11
+book.lastPage = 5
+precondition(book.progress == 0.5)
+book.lastPage = 100
+precondition(book.progress == 1)
+
+var note = BookStudyEntry(page: 1, title: "Цитата", body: "Текст", kind: "quote")
+let legacy = try decoder.decode(BookStudyEntry.self, from: encoder.encode(note))
+precondition(legacy.highlights == nil)
+note.highlights = [CGRect(x: 1, y: 4, width: 40, height: 7)]
+let restored = try decoder.decode(BookStudyEntry.self, from: encoder.encode(note))
+precondition(restored.highlights == note.highlights)
+
+let cards = StudyReviewParser.parse("""
+### Карточка 1
+**Вопрос:** Единица силы?
+**Ответ:** Ньютон
+Вопрос: Единица работы?
+Ответ: Джоуль
+### Карточка 3
+Вопрос: Ошибка без ответа
+""")
+precondition(cards.count == 2 && cards[0].answer == "Ньютон" && cards[1].answer == "Джоуль")
+precondition(StudyReviewParser.parse("Просто текст").isEmpty)
+print("StudyChecks passed")

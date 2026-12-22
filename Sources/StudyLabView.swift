@@ -3,101 +3,6 @@ import SwiftUI
 
 // MARK: - Spaced repetition
 
-private struct StudyReviewCard: Identifiable {
-    let index: Int
-    let question: String
-    let answer: String
-    var id: String { "card-\(index)" }
-
-    func progressKey(for artifact: StudyLabArtifact) -> String {
-        "\(artifact.id.uuidString)::\(id)"
-    }
-}
-
-private enum StudyReviewParser {
-    static func parse(_ markdown: String) -> [StudyReviewCard] {
-        let lines = markdown.components(separatedBy: .newlines)
-        var blocks: [[String]] = []
-        var current: [String] = []
-
-        for line in lines {
-            if isCardHeading(line) {
-                if !current.isEmpty { blocks.append(current) }
-                current = []
-            }
-            current.append(line)
-        }
-        if !current.isEmpty { blocks.append(current) }
-
-        if !blocks.contains(where: { block in
-            block.contains { label(in: $0) != nil }
-        }) {
-            return []
-        }
-
-        return blocks.enumerated().compactMap { blockIndex, block in
-            var questionLines: [String] = []
-            var answerLines: [String] = []
-            var activeField: String?
-
-            for line in block {
-                if let parsed = label(in: line) {
-                    activeField = parsed.field
-                    if !parsed.value.isEmpty {
-                        if parsed.field == "question" {
-                            questionLines.append(parsed.value)
-                        } else {
-                            answerLines.append(parsed.value)
-                        }
-                    }
-                } else if let field = activeField {
-                    if field == "question" {
-                        questionLines.append(line)
-                    } else {
-                        answerLines.append(line)
-                    }
-                }
-            }
-
-            let question = clean(questionLines.joined(separator: "\n"))
-            let answer = clean(answerLines.joined(separator: "\n"))
-            guard !question.isEmpty, !answer.isEmpty else { return nil }
-            return StudyReviewCard(
-                index: blockIndex,
-                question: question,
-                answer: answer
-            )
-        }
-    }
-
-    private static func isCardHeading(_ line: String) -> Bool {
-        let value = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard value.contains("карточка") else { return false }
-        return value.hasPrefix("#") || value.range(of: "^карточка\\s*\\d+", options: .regularExpression) != nil
-    }
-
-    private static func label(in line: String) -> (field: String, value: String)? {
-        let value = line
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "__", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        let lower = value.lowercased()
-        for (name, field) in [("вопрос:", "question"), ("ответ:", "answer")] {
-            if let range = lower.range(of: name), range.lowerBound == lower.startIndex {
-                let remainder = value[range.upperBound...]
-                    .trimmingCharacters(in: .whitespaces)
-                return (field, remainder)
-            }
-        }
-        return nil
-    }
-
-    private static func clean(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\n\n\n", with: "\n\n")
-    }
-}
-
 private struct StudyReviewSchedule: Codable {
     var dueAt: Date = .distantPast
     var intervalDays: Int = 0
@@ -419,16 +324,6 @@ private struct StudyReviewSessionView: View {
 }
 
 // MARK: - Study Lab saved materials
-
-struct StudyLabArtifact: Codable, Identifiable {
-    var id: UUID = UUID()
-    var title: String
-    var sourceTitle: String
-    var kind: String
-    var markdown: String
-    var createdAt: Date = Date()
-    var sourceID: String? = nil
-}
 
 @MainActor
 final class StudyLabStore: ObservableObject {

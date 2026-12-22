@@ -3,47 +3,6 @@ import PencilKit
 
 // MARK: - Локальные рукописные конспекты
 
-struct NotebookPage: Codable, Identifiable, Equatable {
-    var id: UUID = UUID()
-    var title: String
-    var createdAt: Date = Date()
-    var paperStyle: String = "ruled"
-    var recognizedText: String = ""
-
-    private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, paperStyle, recognizedText
-    }
-
-    init(id: UUID = UUID(), title: String, createdAt: Date = Date(),
-         paperStyle: String = "ruled", recognizedText: String = "") {
-        self.id = id
-        self.title = title
-        self.createdAt = createdAt
-        self.paperStyle = paperStyle
-        self.recognizedText = recognizedText
-    }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Страница"
-        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
-        paperStyle = try values.decodeIfPresent(String.self, forKey: .paperStyle) ?? "ruled"
-        recognizedText = try values.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
-    }
-}
-
-struct Notebook: Codable, Identifiable, Equatable {
-    var id: UUID = UUID()
-    var title: String
-    var createdAt: Date = Date()
-    var updatedAt: Date = Date()
-    var paperStyle: String = "ruled"
-    var sourceBook: UUID?
-    var sourcePages: [String: UUID]?
-    var pages: [NotebookPage] = [NotebookPage(title: "Страница 1")]
-}
-
 @MainActor
 final class NotebookStore: ObservableObject {
     static let shared = NotebookStore()

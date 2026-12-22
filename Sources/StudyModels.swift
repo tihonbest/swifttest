@@ -1,0 +1,180 @@
+import Foundation
+
+struct LibraryBook: Codable, Identifiable, Equatable {
+    var id: UUID
+    var fileName: String
+    var title: String
+    var author: String
+    var pageCount: Int
+    var lastPage: Int
+    var isFavorite: Bool
+    var bookmarks: [Int]
+    var coverFileName: String?
+    var addedAt: Date
+    var lastOpenedAt: Date
+
+    var progress: Double {
+        guard pageCount > 0 else { return 0 }
+        if pageCount == 1 {
+            return lastOpenedAt > .distantPast ? 1 : 0
+        }
+        return min(1, max(0, Double(lastPage) / Double(pageCount - 1)))
+    }
+}
+
+struct BookStudyEntry: Codable, Identifiable {
+    var id = UUID()
+    var page: Int
+    var title: String
+    var body: String
+    var kind: String
+    var createdAt = Date()
+    var highlights: [CGRect]?
+}
+
+struct NotebookPage: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var title: String
+    var createdAt: Date = Date()
+    var paperStyle: String = "ruled"
+    var recognizedText: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, paperStyle, recognizedText
+    }
+
+    init(id: UUID = UUID(), title: String, createdAt: Date = Date(),
+         paperStyle: String = "ruled", recognizedText: String = "") {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.paperStyle = paperStyle
+        self.recognizedText = recognizedText
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? "Страница"
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        paperStyle = try values.decodeIfPresent(String.self, forKey: .paperStyle) ?? "ruled"
+        recognizedText = try values.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+    }
+}
+
+struct Notebook: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var title: String
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+    var paperStyle: String = "ruled"
+    var sourceBook: UUID?
+    var sourcePages: [String: UUID]?
+    var pages: [NotebookPage] = [NotebookPage(title: "Страница 1")]
+}
+
+struct StudyLabArtifact: Codable, Identifiable {
+    var id: UUID = UUID()
+    var title: String
+    var sourceTitle: String
+    var kind: String
+    var markdown: String
+    var createdAt: Date = Date()
+    var sourceID: String? = nil
+}
+
+struct StudyReviewCard: Identifiable {
+    let index: Int
+    let question: String
+    let answer: String
+    var id: String { "card-\(index)" }
+
+    func progressKey(for artifact: StudyLabArtifact) -> String {
+        "\(artifact.id.uuidString)::\(id)"
+    }
+}
+
+enum StudyReviewParser {
+    static func parse(_ markdown: String) -> [StudyReviewCard] {
+        let lines = markdown.components(separatedBy: .newlines)
+        var blocks: [[String]] = []
+        var current: [String] = []
+
+        for line in lines {
+            let nextQuestion = label(in: line)?.field == "question" && current.contains { label(in: $0)?.field == "answer" }
+            if isCardHeading(line) || nextQuestion {
+                if !current.isEmpty { blocks.append(current) }
+                current = []
+            }
+            current.append(line)
+        }
+        if !current.isEmpty { blocks.append(current) }
+
+        if !blocks.contains(where: { block in
+            block.contains { label(in: $0) != nil }
+        }) {
+            return []
+        }
+
+        return blocks.enumerated().compactMap { blockIndex, block in
+            var questionLines: [String] = []
+            var answerLines: [String] = []
+            var activeField: String?
+
+            for line in block {
+                if let parsed = label(in: line) {
+                    activeField = parsed.field
+                    if !parsed.value.isEmpty {
+                        if parsed.field == "question" {
+                            questionLines.append(parsed.value)
+                        } else {
+                            answerLines.append(parsed.value)
+                        }
+                    }
+                } else if let field = activeField {
+                    if field == "question" {
+                        questionLines.append(line)
+                    } else {
+                        answerLines.append(line)
+                    }
+                }
+            }
+
+            let question = clean(questionLines.joined(separator: "\n"))
+            let answer = clean(answerLines.joined(separator: "\n"))
+            guard !question.isEmpty, !answer.isEmpty else { return nil }
+            return StudyReviewCard(
+                index: blockIndex,
+                question: question,
+                answer: answer
+            )
+        }
+    }
+
+    private static func isCardHeading(_ line: String) -> Bool {
+        let value = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard value.contains("карточка") else { return false }
+        return value.hasPrefix("#") || value.range(of: "^карточка\\s*\\d+", options: .regularExpression) != nil
+    }
+
+    private static func label(in line: String) -> (field: String, value: String)? {
+        let value = line
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .trimmingCharacters(in: .whitespaces)
+
+        for (name, field) in [("вопрос:", "question"), ("ответ:", "answer")] {
+            if let range = value.range(of: name, options: [.anchored, .caseInsensitive]) {
+                let remainder = value[range.upperBound...]
+                    .trimmingCharacters(in: .whitespaces)
+                return (field, remainder)
+            }
+        }
+        return nil
+    }
+
+    private static func clean(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n\n\n", with: "\n\n")
+    }
+}

@@ -4,28 +4,6 @@ import UniformTypeIdentifiers
 
 // MARK: - Локальная библиотека книг (PDF)
 
-struct LibraryBook: Codable, Identifiable, Equatable {
-    var id: UUID
-    var fileName: String
-    var title: String
-    var author: String
-    var pageCount: Int
-    var lastPage: Int
-    var isFavorite: Bool
-    var bookmarks: [Int]
-    var coverFileName: String?
-    var addedAt: Date
-    var lastOpenedAt: Date
-
-    var progress: Double {
-        guard pageCount > 0 else { return 0 }
-        if pageCount == 1 {
-            return lastOpenedAt > .distantPast ? 1 : 0
-        }
-        return min(1, max(0, Double(lastPage) / Double(pageCount - 1)))
-    }
-}
-
 @MainActor
 final class BooksLibraryStore: ObservableObject {
     static let shared = BooksLibraryStore()
@@ -367,7 +345,7 @@ struct BooksLibraryView: View {
                 ),
                 titleVisibility: .visible
             ) {
-                Button("Удалить книгу и импортированный файл", role: .destructive) {
+                Button("Удалить книгу, текстовые заметки и цитаты", role: .destructive) {
                     if let book = bookToDelete { store.delete(book) }
                     bookToDelete = nil
                 }
@@ -536,6 +514,12 @@ struct BookReaderView: View {
     @AppStorage("booksReaderLayout") private var readerLayout = 0
     @State private var currentPage: Int
     @State private var writing = false
+    @StateObject private var selection = ReadingSelection()
+    @ObservedObject private var notes = BookStudyStore.shared
+    @State private var quote: BookStudyEntry?
+    @State private var readerError: String?
+    @State private var chapters: [BookChapter] = []
+    @State private var focus = false
     @State private var preview: Double?
 
     init(book: LibraryBook) {
@@ -557,7 +541,8 @@ struct BookReaderView: View {
                     let wide = proxy.size.width >= 760
                     let layout = wide ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
                     layout {
-                        PDFBookView(url: store.fileURL(for: book), currentPage: $currentPage, layout: readerLayout)
+                        PDFBookView(url: store.fileURL(for: book), currentPage: $currentPage, layout: readerLayout,
+                                    selection: selection, annotations: notes.items(for: book.id).filter { $0.highlights != nil })
                             .id(readerLayout)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(width: writing && wide ? proxy.size.width * 0.47 : nil,
@@ -568,9 +553,17 @@ struct BookReaderView: View {
                         }
                     }
                 }
-                readerBar
+                if !focus { readerBar }
             }
             .background(Theme.bg)
+            .overlay(alignment: .bottomTrailing) {
+                if focus {
+                    Button { focus = false } label: {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left").padding(14).background(.regularMaterial, in: Circle())
+                    }.padding().accessibilityLabel("Вернуть панели")
+                }
+            }
+            .toolbar(focus ? .hidden : .visible, for: .navigationBar)
             .navigationTitle(book.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -587,6 +580,7 @@ struct BookReaderView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
+                        chapters = selection.chapters()
                         showBookmarks = true
                     } label: {
                         Image(systemName: "magnifyingglass")
@@ -595,6 +589,7 @@ struct BookReaderView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
+                        quote = selection.quote()
                         showStudyPanel = true
                     } label: {
                         Image(systemName: "text.book.closed")
@@ -606,15 +601,18 @@ struct BookReaderView: View {
                 store.updateProgress(book.id, page: currentPage)
             }
             .sheet(isPresented: $showStudyPanel) {
-                BookStudyPanel(book: book, page: currentPage) { target in
+                BookStudyPanel(book: book, page: quote?.page ?? currentPage, excerpt: quote?.body) { target in
                     if target >= 0 && target < book.pageCount { currentPage = target }
                 }
             }
             .onChange(of: currentPage) { page in
                 store.updateProgress(book.id, page: page)
             }
+            .alert("Выделение", isPresented: Binding(get: { readerError != nil }, set: { if !$0 { readerError = nil } })) {
+                Button("Понятно") { readerError = nil }
+            } message: { Text(readerError ?? "") }
             .sheet(isPresented: $showBookmarks) {
-                BookNavigator(url: store.fileURL(for: book), count: book.pageCount, page: $currentPage, bookmarks: bookmarks)
+                BookNavigator(url: store.fileURL(for: book), count: book.pageCount, page: $currentPage, bookmarks: bookmarks, chapters: chapters)
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
@@ -623,6 +621,9 @@ struct BookReaderView: View {
     private var readerBar: some View {
         HStack(spacing: 12) {
             Menu {
+                Button { writing = false; focus = true } label: {
+                    Label("Только книга", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
                 Picker("Страницы", selection: $readerLayout) {
                     Text("Вертикальная лента").tag(0)
                     Text("Перелистывание").tag(1)
@@ -659,6 +660,16 @@ struct BookReaderView: View {
                     .font(.headline)
             }
             .disabled(currentPage >= book.pageCount - 1)
+            Button {
+                guard let entry = selection.quote() else {
+                    readerError = "Сначала выдели текст в пределах одной страницы PDF."
+                    return
+                }
+                notes.add(entry, to: book.id)
+                if let error = notes.storageError { readerError = error }
+                else { selection.view?.clearSelection() }
+            } label: { Image(systemName: "highlighter") }
+            .accessibilityLabel("Выделить и сохранить цитату")
             Button { writing.toggle() } label: {
                 Image(systemName: writing ? "pencil.circle.fill" : "pencil.circle").font(.title2)
             }.accessibilityLabel(writing ? "Скрыть конспект" : "Писать рядом с книгой")
@@ -675,6 +686,8 @@ private struct PDFBookView: UIViewRepresentable {
     let url: URL
     @Binding var currentPage: Int
     let layout: Int
+    let selection: ReadingSelection
+    let annotations: [BookStudyEntry]
 
     func makeCoordinator() -> Coordinator {
         Coordinator(currentPage: $currentPage)
@@ -690,11 +703,13 @@ private struct PDFBookView: UIViewRepresentable {
         if let page = view.document?.page(at: currentPage) {
             view.go(to: page)
         }
+        selection.view = view
         context.coordinator.attach(to: view)
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.sync(annotations, in: view)
         if let page = view.document?.page(at: currentPage),
            view.currentPage !== page {
             view.go(to: page)
@@ -721,6 +736,27 @@ private struct PDFBookView: UIViewRepresentable {
 
         init(currentPage: Binding<Int>) {
             _currentPage = currentPage
+        }
+
+        private var marks: [UUID: [PDFAnnotation]] = [:]
+
+        func sync(_ entries: [BookStudyEntry], in view: PDFView) {
+            guard let doc = view.document else { return }
+            let active = Set(entries.map(\.id))
+            for id in Array(marks.keys) where !active.contains(id) {
+                for annotation in marks.removeValue(forKey: id) ?? [] {
+                    annotation.page?.removeAnnotation(annotation)
+                }
+            }
+            for entry in entries where marks[entry.id] == nil {
+                guard entry.page >= 0, entry.page < doc.pageCount, let page = doc.page(at: entry.page) else { continue }
+                marks[entry.id] = (entry.highlights ?? []).map { rect in
+                    let mark = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
+                    mark.color = UIColor.systemYellow.withAlphaComponent(0.45)
+                    page.addAnnotation(mark)
+                    return mark
+                }
+            }
         }
 
         func attach(to view: PDFView) {
