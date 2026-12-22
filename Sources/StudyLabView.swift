@@ -391,6 +391,7 @@ struct StudyLabView: View {
     @ObservedObject private var aiHub = LocalAIHub.shared
     @ObservedObject private var saved = StudyLabStore.shared
 
+    @State private var requestID = "study-" + UUID().uuidString
     @State private var selectedSourceID = ""
     @State private var selectedKind = "summary"
     @State private var generatedTitle = ""
@@ -472,12 +473,14 @@ struct StudyLabView: View {
                         generateButton
                     }
 
-                    if aiHub.isGenerating {
+                    if aiHub.activeRecID == requestID {
                         HStack(spacing: 10) {
                             ProgressView().tint(Theme.accent)
-                            Text("Лаборатория изучает материал…")
+                            Text(aiHub.streamingText.isEmpty ? "Подготовка модели и источника…" : "Генерация материала…")
                                 .font(Theme.serif(15))
                                 .foregroundColor(Theme.muted)
+                            Spacer()
+                            Button("Отменить") { aiHub.stop() }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -509,11 +512,15 @@ struct StudyLabView: View {
                 selectedSourceID = ids.first ?? ""
             }
         }
+        .onDisappear {
+            if aiHub.activeRecID == requestID { aiHub.stop() }
+        }
         .alert("Не удалось обработать материал", isPresented: Binding(
             get: { errorText != nil },
             set: { if !$0 { errorText = nil } }
         )) {
-            Button("ОК") { errorText = nil }
+            Button("Повторить") { generate() }.disabled(aiHub.isGenerating)
+            Button("Закрыть", role: .cancel) { errorText = nil }
         } message: {
             Text(errorText ?? "")
         }
@@ -832,11 +839,8 @@ struct StudyLabView: View {
             return
         }
 
-        generatedMarkdown = ""
-        generatedTitle = ""
-        generatedSourceTitle = source.title
-        generatedSourceID = source.id
-        generatedArtifactID = nil
+        guard !aiHub.isGenerating else { return }
+        errorText = nil
 
         let instruction: String
         switch selectedKind {
@@ -845,7 +849,7 @@ struct StudyLabView: View {
         case "concepts":
             instruction = "Выдели ключевые понятия из исходного материала. Для каждого дай точное определение, затем кратко объясни, как понятия связаны. Не добавляй термины, которых нет в материале, если не помечаешь их как дополнительное пояснение."
         case "cards", "exam":
-            instruction = "Каждая карточка занимает три строки. Заголовок, вопрос и ответ начинай с новой строки. Создай 8–12 учебных карточек по исходному материалу. Строго используй формат Markdown: ### Карточка 1, **Вопрос:** ..., **Ответ:** .... От простых вопросов к более сложным. Один вопрос — одна проверяемая идея. Не добавляй сведения, которых нет в источнике."
+            instruction = #"Создай 3–6 карточек только по источнику. Один вопрос проверяет одну идею. Верни массив JSON: [{"question":"Вопрос","answer":"Ответ"}]."#
         case "quiz":
             instruction = "Составь проверочный тест из 8 вопросов по исходному материалу. Используй нумерованный список и четыре варианта ответа А–Г для каждого вопроса. В конце создай отдельный раздел «Ответы и объяснения». Правильные ответы должны опираться только на источник. Не раскрывай ответ сразу после вопроса."
         default:
@@ -853,24 +857,32 @@ struct StudyLabView: View {
         }
 
         let requested = selectedKind
-        aiHub.runNotebookTask(input: material, instruction: instruction) { result, error in
-            if let result = result {
-                selectedKind = requested
+        aiHub.runNotebookTask(input: material, instruction: instruction, requestID: requestID) { result, error in
+            guard let result else {
+                errorText = error
+                return
+            }
+
+            var markdown = result
+            if requested == "exam" || requested == "cards" {
+                let cards = StudyReviewParser.parseGenerated(result)
+                guard !cards.isEmpty else {
+                    errorText = "В ответе модели нет полных пар «вопрос — ответ». Попробуй создать материал заново."
+                    return
+                }
                 if requested == "exam" {
-                    let cards = StudyReviewParser.parse(result)
-                    guard !cards.isEmpty else {
-                        errorText = "Не удалось выделить вопросы и ответы. Повтори генерацию."
-                        return
-                    }
                     exam = PracticeExam(cards: cards.shuffled())
                     return
                 }
-                generatedMarkdown = result
-                generatedTitle = "\(source.title) · \(kindTitle)"
+                markdown = StudyReviewParser.markdown(for: cards)
             }
-            if let error = error {
-                errorText = error
-            }
+
+            selectedKind = requested
+            generatedMarkdown = markdown
+            generatedTitle = "\(source.title) · \(kindTitle)"
+            generatedSourceTitle = source.title
+            generatedSourceID = source.id
+            generatedArtifactID = nil
         }
     }
 }

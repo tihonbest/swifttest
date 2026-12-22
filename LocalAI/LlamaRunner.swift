@@ -201,7 +201,9 @@ public final class LlamaRunner {
     ) throws -> String {
         engineLock.lock()
         defer { engineLock.unlock() }
+        guard !shouldStop() else { return "" }
         try load(path: path, gpu: gpu)
+        guard !shouldStop() else { return "" }
         return try generate(
             system: system,
             user: user,

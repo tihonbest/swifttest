@@ -74,3 +74,20 @@ precondition(notebook.sourcePages?["15"] == nextPage.id)
 precondition(notebook.removePage(nextPage.id) == nil)
 precondition(notebook.pages.count == 1)
 print("Notebook page management checks passed")
+
+let partialJSON = #"""
+Ответ:
+```json
+[{"question":"Что означает \"{x}\"?","answer":"Обозначение"},
+ {"question":"Что означает \"{x}\"?","answer":"Повтор"},
+ {"question":"Второй вопрос","answer":"Второй ответ"},
+ {"question":"Оборванная карточка","answer":
+"""#
+let recoveredCards = StudyReviewParser.parseGenerated(partialJSON)
+precondition(recoveredCards.map(\.answer) == ["Обозначение", "Второй ответ"])
+precondition(recoveredCards[0].question == #"Что означает "{x}"?"#)
+precondition(StudyReviewParser.parse(StudyReviewParser.markdown(for: recoveredCards)).map(\.answer) ==
+             recoveredCards.map(\.answer))
+precondition(StudyReviewParser.parseGenerated(#"[{"question":"","answer":"Текст"}]"#).isEmpty)
+precondition(StudyReviewParser.parseGenerated("Вопрос: Проверка\nОтвет: Markdown").count == 1)
+print("Generated card recovery checks passed")

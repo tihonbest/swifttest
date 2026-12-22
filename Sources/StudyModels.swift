@@ -167,6 +167,59 @@ enum StudyReviewParser {
         }
     }
 
+    private struct GeneratedCard: Decodable {
+        let question: String
+        let answer: String
+    }
+
+    // Decode complete card objects independently. A truncated final card does not
+    // invalidate earlier objects, and JSONDecoder handles escaping and Unicode.
+    static func parseGenerated(_ response: String) -> [StudyReviewCard] {
+        var objects: [GeneratedCard] = []
+        var start: String.Index?
+        var quoted = false
+        var escaped = false
+        for index in response.indices {
+            let character = response[index]
+            if quoted {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    quoted = false
+                }
+            } else if character == "{" {
+                start = index
+            } else if character == "\"", start != nil {
+                quoted = true
+            } else if character == "}", let objectStart = start {
+                let data = Data(response[objectStart...index].utf8)
+                if let card = try? JSONDecoder().decode(GeneratedCard.self, from: data) {
+                    objects.append(card)
+                }
+                start = nil
+            }
+        }
+
+        var seen = Set<String>()
+        var cards: [StudyReviewCard] = []
+        for object in objects {
+            let question = clean(object.question)
+            let answer = clean(object.answer)
+            guard !question.isEmpty, !answer.isEmpty,
+                  seen.insert(question.lowercased()).inserted else { continue }
+            cards.append(StudyReviewCard(index: cards.count, question: question, answer: answer))
+        }
+        return cards.isEmpty ? parse(response) : cards
+    }
+
+    static func markdown(for cards: [StudyReviewCard]) -> String {
+        cards.enumerated().map { position, card in
+            "### Карточка \(position + 1)\n**Вопрос:** \(card.question)\n**Ответ:** \(card.answer)"
+        }.joined(separator: "\n\n")
+    }
+
     private static func isCardHeading(_ line: String) -> Bool {
         let value = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard value.contains("карточка") else { return false }
