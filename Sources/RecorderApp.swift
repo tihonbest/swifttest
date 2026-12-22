@@ -3486,15 +3486,33 @@ struct RecorderView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
+    // Keep one navigation hierarchy alive as the window folds or resizes.
+    @State private var workspaceWidthBand: Int = -1
+
+    private func adaptWorkspace(to width: CGFloat) {
+        let band = width < 600 ? 0 : (width < 960 ? 1 : 2)
+        guard band != workspaceWidthBand else { return }
+        workspaceWidthBand = band
+        withAnimation(motion.panel) {
+            switch band {
+            case 0: columns = .automatic
+            case 1: columns = .doubleColumn
+            default: columns = .all
+            }
+        }
+    }
+
     @State private var studyLabSelected = false
 
     var body: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                wideWorkspace
-            } else {
-                compactWorkspace
-            }
+        GeometryReader { geometry in
+            wideWorkspace
+                .onAppear {
+                    adaptWorkspace(to: geometry.size.width)
+                }
+                .onChange(of: geometry.size.width) { width in
+                    adaptWorkspace(to: width)
+                }
         }
          .onAppear {
             if !started {
