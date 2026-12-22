@@ -185,3 +185,15 @@ enum StudyReviewParser {
             .replacingOccurrences(of: "\n\n\n", with: "\n\n")
     }
 }
+
+// Independent of the device model and orientation.
+struct WorkspaceLayout {
+    let width: CGFloat
+    let detail: Bool
+    let focus: Bool
+    var compact: Bool { width < 600 }
+    var showsList: Bool { !focus && (!compact || !detail) }
+    var showsSidebar: Bool { showsList && width >= 960 }
+    var showsDetail: Bool { !compact || detail || focus }
+    var listWidth: CGFloat { compact ? width : min(310, max(240, width * 0.31)) }
+}

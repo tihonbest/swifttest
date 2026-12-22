@@ -83,6 +83,7 @@ final class AIChatStore: ObservableObject {
     @Published private(set) var chats: [AIChat] = []
     @Published var storageError: String?
 
+    var drafts: [UUID: String] = [:]
     private let fileManager = FileManager.default
     private var storageURL: URL {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -131,6 +132,7 @@ final class AIChatStore: ObservableObject {
     }
 
     func delete(_ chatID: UUID) {
+        drafts[chatID] = nil
         chats.removeAll { $0.id == chatID }
         persist()
     }
@@ -150,20 +152,20 @@ final class AIChatStore: ObservableObject {
 // MARK: - Chat list
 
 struct AIChatListView: View {
+    let selection: String
+    let open: (UUID) -> Void
     @ObservedObject private var store = AIChatStore.shared
-    @State private var activeChatID: UUID?
+    @State private var search = ""
     @State private var chatToDelete: AIChat?
+    private var matches: [AIChat] { store.chats.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.messages.contains { $0.content.localizedCaseInsensitiveContains(search) } } }
 
     var body: some View {
         ZStack {
             Background()
 
-            // Keep the List mounted even when it is empty. Replacing the root
-            // content while a NavigationLink is active can reset the navigation
-            // stack on iPad, especially when a chat receives its first message.
             List {
-                ForEach(store.chats) { chat in
-                    NavigationLink(destination: AIChatConversationView(chatID: chat.id)) {
+                ForEach(matches) { chat in
+                    Button { open(chat.id) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "bubble.left")
                                 .font(.title3)
@@ -187,7 +189,7 @@ struct AIChatListView: View {
                         }
                         .padding(.vertical, 5)
                     }
-                    .listRowBackground(Theme.surface)
+                    .listRowBackground(selection == chat.id.uuidString ? Theme.accentSoft : Theme.surface)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             chatToDelete = chat
@@ -208,7 +210,8 @@ struct AIChatListView: View {
                 Text(store.storageError ?? "")
             }
             .overlay {
-                if store.chats.isEmpty {
+                if !store.chats.isEmpty && matches.isEmpty { Text("Ничего не найдено").foregroundColor(Theme.muted) }
+                else if store.chats.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "bubble.left.and.bubble.right")
                             .font(.system(size: 38, weight: .light))
@@ -235,23 +238,8 @@ struct AIChatListView: View {
                 }
             }
 
-            NavigationLink(
-                destination: Group {
-                    if let id = activeChatID {
-                        AIChatConversationView(chatID: id)
-                    } else {
-                        EmptyView()
-                    }
-                },
-                isActive: Binding(
-                    get: { activeChatID != nil },
-                    set: { if !$0 { activeChatID = nil } }
-                )
-            ) {
-                EmptyView()
-            }
-            .hidden()
         }
+        .searchable(text: $search, prompt: "Поиск по перепискам")
         .navigationTitle("ИИ")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -267,7 +255,10 @@ struct AIChatListView: View {
             set: { if !$0 { chatToDelete = nil } }
         )) {
             Button("Удалить", role: .destructive) {
-                if let chat = chatToDelete { store.delete(chat.id) }
+                if let chat = chatToDelete {
+                    if LocalAIHub.shared.activeRecID == "chat-" + chat.id.uuidString { LocalAIHub.shared.stop() }
+                    store.delete(chat.id)
+                }
                 chatToDelete = nil
             }
             Button("Отмена", role: .cancel) { chatToDelete = nil }
@@ -278,13 +269,13 @@ struct AIChatListView: View {
     }
 
     private func openNewChat() {
-        activeChatID = store.createChat()
+        open(store.createChat())
     }
 }
 
 // MARK: - Conversation
 
-private struct AIChatConversationView: View {
+struct AIChatConversationView: View {
     @Environment(\.appMotion) private var motion
     let chatID: UUID
 
@@ -328,7 +319,7 @@ private struct AIChatConversationView: View {
                             }
                         }
 
-                        if aiHub.isGenerating && aiHub.activeRecID == "chat" {
+                        if aiHub.isGenerating && aiHub.activeRecID == "chat-" + chatID.uuidString {
                             HStack(alignment: .top, spacing: 10) {
                                 ProgressView().tint(Theme.accent)
                                 Group {
@@ -370,6 +361,10 @@ private struct AIChatConversationView: View {
             composer
         }
         .background(Theme.bg.ignoresSafeArea())
+        .onAppear { draft = store.drafts[chatID] ?? draft }
+        .onChange(of: draft) { value in
+            if chat != nil { store.drafts[chatID] = value.isEmpty ? nil : value }
+        }
         .navigationTitle(chat?.title ?? "Чат")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: photoPickerItem) { item in
@@ -635,6 +630,7 @@ private struct AIChatConversationView: View {
                         .background(Theme.accent, in: Circle())
                 }
                 .buttonStyle(ElasticPressStyle(prominent: true))
+                .disabled(aiHub.isGenerating && aiHub.activeRecID != "chat-" + chatID.uuidString)
                 .disabled(!aiHub.isGenerating && (isPreparingImage || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedImage == nil)))
                 .accessibilityLabel(aiHub.isGenerating ? "Остановить ответ" : "Отправить")
             }
@@ -680,6 +676,7 @@ private struct AIChatConversationView: View {
                 }
             }
 
+            guard !aiHub.isGenerating, chat != nil else { isPreparingImage = false; return }
             let userMessage = AIChatMessage(
                 role: .user,
                 content: visibleQuestion,
@@ -688,6 +685,7 @@ private struct AIChatConversationView: View {
             )
             store.append(userMessage, to: chatID)
             selectedImage = nil
+            store.drafts[chatID] = nil
             draft = ""
 
             let history = (store.chats.first(where: { $0.id == chatID })?.messages ?? [])
@@ -745,7 +743,7 @@ private struct AIChatConversationView: View {
             // OCR is complete; the generation phase must not keep showing the
             // image-recognition status for text-only prompts or completed OCR.
             isPreparingImage = false
-            aiHub.runChat(systemPrompt: configuredSystem, userPrompt: prompt) { result, error in
+            aiHub.runChat(chatID: chatID, systemPrompt: configuredSystem, userPrompt: prompt) { result, error in
                 isPreparingImage = false
                 if let result = result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let cleaned = result

@@ -46,3 +46,18 @@ let cards = StudyReviewParser.parse("""
 precondition(cards.count == 2 && cards[0].answer == "Ньютон" && cards[1].answer == "Джоуль")
 precondition(StudyReviewParser.parse("Просто текст").isEmpty)
 print("StudyChecks passed")
+
+for width in [CGFloat(320), 599, 600, 768, 959, 960, 1194, 1366] {
+    for detail in [false, true] {
+        let layout = WorkspaceLayout(width: width, detail: detail, focus: false)
+        precondition(layout.showsSidebar == (width >= 960))
+        precondition(layout.showsList == (width >= 600 || !detail))
+        precondition(layout.showsDetail == (width >= 600 || detail))
+        if width >= 600 {
+            precondition(width - layout.listWidth - (layout.showsSidebar ? 180 : 0) >= 350)
+        }
+        let focus = WorkspaceLayout(width: width, detail: detail, focus: true)
+        precondition(focus.showsDetail && !focus.showsList && !focus.showsSidebar)
+    }
+}
+print("Workspace layout checks passed")

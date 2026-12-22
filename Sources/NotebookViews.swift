@@ -227,9 +227,11 @@ final class NotebookStore: ObservableObject {
 // MARK: - Библиотека конспектов (только iPad)
 
 struct NotebookLibraryView: View {
+    let selection: String
+    let open: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
-    @State private var openedNotebook: UUID?
+    @State private var renaming: Notebook?
     @State private var showCreate = false
     @State private var newTitle = ""
     @State private var notebookToDelete: Notebook?
@@ -242,7 +244,7 @@ struct NotebookLibraryView: View {
         }
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
+    private let columns = [GridItem(.adaptive(minimum: 180), spacing: 16)]
 
     var body: some View {
         NavigationView {
@@ -271,16 +273,18 @@ struct NotebookLibraryView: View {
                         .frame(maxWidth: .infinity, minHeight: 420)
                         .padding()
                     } else {
+                        if matches.isEmpty { Text("Ничего не найдено").foregroundColor(Theme.muted).padding() }
                         LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(matches) { notebook in
-                                Button { openedNotebook = notebook.id } label: {
+                                Button { open(notebook.id) } label: {
                                     NotebookCard(notebook: notebook)
+                                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(selection == notebook.id.uuidString ? Theme.accent : Color.clear))
                                 }
                                 .buttonStyle(ElasticPressStyle())
                                 .contextMenu {
                                     Button {
                                         newTitle = notebook.title
-                                        openedNotebook = notebook.id
+                                        renaming = notebook
                                     } label: {
                                         Label("Переименовать", systemImage: "pencil")
                                     }
@@ -299,9 +303,6 @@ struct NotebookLibraryView: View {
             .navigationTitle("Конспекты")
             .searchable(text: $search, prompt: "Название или распознанный текст")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Готово") { dismiss() }
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { newTitle = ""; showCreate = true } label: {
                         Label("Новый конспект", systemImage: "plus")
@@ -327,18 +328,22 @@ struct NotebookLibraryView: View {
                             let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                             if let id = store.create(title: title.isEmpty ? "Новый конспект" : title) {
                                 showCreate = false
-                                openedNotebook = id
+                                open(id)
                             }
                         }
                     }
                 }
             }
         }
-        .fullScreenCover(item: Binding(
-            get: { openedNotebook.map(NotebookRoute.init(id:)) },
-            set: { openedNotebook = $0?.id }
-        )) { route in
-            NotebookEditorView(notebookID: route.id)
+        .alert("Переименовать конспект", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+        ), presenting: renaming) { item in
+            TextField("Название", text: $newTitle)
+            Button("Сохранить") {
+                let cleaned = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { store.rename(item.id, title: cleaned) }
+            }
+            Button("Отмена", role: .cancel) {}
         }
         .confirmationDialog("Удалить конспект?", isPresented: Binding(
             get: { notebookToDelete != nil },
@@ -365,22 +370,19 @@ struct NotebookLibraryView: View {
     }
 }
 
-private struct NotebookRoute: Identifiable {
-    let id: UUID
-}
-
 private struct NotebookCard: View {
     let notebook: Notebook
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground))
-                Image(systemName: "doc.text")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundColor(Theme.accent)
+            if let first = notebook.pages.first {
+                InkThumbnail(notebookID: notebook.id, page: first)
+                    .frame(height: 114)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.line))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
             }
-            .frame(height: 116)
             VStack(alignment: .leading, spacing: 4) {
                 Text(notebook.title)
                     .font(.headline)
@@ -402,6 +404,7 @@ private struct NotebookCard: View {
 struct NotebookEditorView: View {
     @Environment(\.appMotion) private var motion
     let notebookID: UUID
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
@@ -429,6 +432,11 @@ struct NotebookEditorView: View {
     @State private var exportedPDF: ExportedNotebookPDF?
     @State private var exportError: String?
 
+    private func saveTitle() {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let notebook, !clean.isEmpty, clean != notebook.title { store.rename(notebookID, title: clean) }
+    }
+
     private var notebook: Notebook? { store.notebooks.first { $0.id == notebookID } }
     private var page: NotebookPage? { notebook?.pages.first { $0.id == selectedPageID } }
 
@@ -437,10 +445,11 @@ struct NotebookEditorView: View {
             VStack(spacing: 0) {
                 if let notebook = notebook {
                     if !focus {
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         TextField("Название конспекта", text: $title)
-                            .font(Theme.serif(21, .bold))
-                            .onSubmit { store.rename(notebookID, title: title) }
+                            .font(Theme.serif(21, .bold)).frame(minWidth: 170)
+                            .onSubmit { saveTitle() }
                         Spacer()
                         Menu {
                             Button { setPaper("blank") } label: { Label("Чистый лист", systemImage: "doc") }
@@ -577,19 +586,20 @@ struct NotebookEditorView: View {
                                         .toolbar {
                                             ToolbarItem(placement: .navigationBarTrailing) {
                                                 Button("Готово") {
-                                                    if aiHub.isGenerating { aiHub.stop() }
+                                                    if aiHub.activeRecID == "notebook" { aiHub.stop() }
                                                     showAssistantInfo = false
                                                 }
                                             }
                                         }
                                         .onChange(of: aiHub.streamingText) { value in
-                                            assistantResult = value
+                                            if aiHub.activeRecID == "notebook" { assistantResult = value }
                                         }
                                     }
                                 }
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
+                    }
                     .transition(motion.entrance(from: .top))
 
                     HStack {
@@ -635,8 +645,8 @@ struct NotebookEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Готово") {
-                        store.rename(notebookID, title: title)
-                        dismiss()
+                        saveTitle()
+                        if let onClose { onClose() } else { dismiss() }
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -667,6 +677,8 @@ struct NotebookEditorView: View {
                 selectPage(notebook.pages.first(where: { $0.id.uuidString == saved })?.id ?? notebook.pages.first?.id)
             }
         }
+        .onDisappear { saveTitle() }
+        .onChange(of: notebook?.title) { if let value = $0 { title = value } }
         .fullScreenCover(item: $linkedBook, onDismiss: { selectPage(selectedPageID); reloadInk = UUID() }) { book in
             BookReaderView(book: book)
         }

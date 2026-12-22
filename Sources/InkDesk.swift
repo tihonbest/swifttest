@@ -253,7 +253,7 @@ struct NotebookOverview: View {
     }
 }
 
-private struct InkThumbnail: View {
+struct InkThumbnail: View {
     let notebookID: UUID
     let page: NotebookPage
     @State private var thumbnail: UIImage?

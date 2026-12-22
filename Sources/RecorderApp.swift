@@ -61,7 +61,7 @@ struct RootView: View {
         case 2: return Color(uiColor: Theme.ui(0x945B57, 0xC88C83))
         case 3: return Color(uiColor: Theme.ui(0xB58A45, 0xD5AE69))
         case 4: return Color(uiColor: Theme.ui(0x647782, 0x9AAEB8))
-        default: return Color(uiColor: Theme.ui(0xB9784F, 0xD99A70))
+        default: return Color(uiColor: Theme.ui(0x365FC4, 0x98B5FF))
         }
     }
 
@@ -203,7 +203,7 @@ private struct ProfileNameView: View {
 // MARK: - Тема и форматы
 
 enum Theme {
-    // Semantic palette for the Warm Editorial design system.
+    // Semantic palette for the Editorial design system.
     // Keep every screen on these shared tokens instead of defining local colors.
     static func ui(_ light: UInt32, _ dark: UInt32) -> UIColor {
         UIColor { (trait: UITraitCollection) -> UIColor in
@@ -215,16 +215,16 @@ enum Theme {
         }
     }
 
-    // Paper-like light surfaces and a warm charcoal dark appearance.
-    static let uiBg = ui(0xF7F1E8, 0x191613)
-    static let uiText = ui(0x302820, 0xF3EADF)
+    // Paper-like light surfaces and a charcoal dark appearance.
+    static let uiBg = ui(0xF3F5F9, 0x14171D)
+    static let uiText = ui(0x202631, 0xEEF2F8)
 
     static let bg = Color(uiColor: uiBg)
-    static let surface = Color(ui(0xFFFCF6, 0x25201B))
+    static let surface = Color(ui(0xFFFFFF, 0x20242C))
     static let text = Color(uiColor: uiText)
-    static let muted = Color(uiColor: ui(0x81766B, 0xADA094))
-    static let line = Color(uiColor: ui(0xE7DCCD, 0x40372F))
-    static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x302821))
+    static let muted = Color(uiColor: ui(0x606B7C, 0xADB7C6))
+    static let line = Color(uiColor: ui(0xDDE3ED, 0x373E4B))
+    static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x2A303B))
 
     // Accent choices stay within the editorial palette and remain legible in both appearances.
     static var accent: Color {
@@ -233,7 +233,7 @@ enum Theme {
         case 2: return Color(uiColor: ui(0x945B57, 0xC88C83)) // Muted burgundy
         case 3: return Color(uiColor: ui(0xB58A45, 0xD5AE69)) // Ochre
         case 4: return Color(uiColor: ui(0x647782, 0x9AAEB8)) // Slate
-        default: return Color(uiColor: ui(0xB9784F, 0xD99A70)) // Terracotta
+        default: return Color(uiColor: ui(0x365FC4, 0x98B5FF)) // Blue
         }
     }
     static var accentSoft: Color { accent.opacity(0.14) }
@@ -1849,6 +1849,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: Удаление и экспорт
 
     func delete(_ id: String) {
+        Task { @MainActor in
+            if LocalAIHub.shared.activeRecID == id { LocalAIHub.shared.stop() }
+        }
         if busyID == id {
             transcriptionLock.lock()
             cancelledTranscriptions.insert(id)
@@ -2574,6 +2577,7 @@ final class LocalAIHub: ObservableObject {
                 guard !Task.isCancelled, !flag.value, !finalResult.isEmpty else { return }
 
                 self?.streamingText = finalResult
+                guard recorder.recs.contains(where: { $0.id == recID }) else { return }
                 recorder.updateMeta(recID) { m in
                     if preset == .summary {
                         m.aiSummary = finalResult
@@ -2690,6 +2694,7 @@ final class LocalAIHub: ObservableObject {
     // Runs a conversational turn through the same on-device model used by AI tools.
     // The chat transcript is supplied by the persistent chat store; no recording artifact is created.
     func runChat(
+        chatID: UUID,
         systemPrompt: String,
         userPrompt: String,
         completion: @escaping (String?, String?) -> Void
@@ -2720,7 +2725,7 @@ final class LocalAIHub: ObservableObject {
         let flag = StopFlag()
         activeStopFlag = flag
         isGenerating = true
-        activeRecID = "chat"
+        activeRecID = "chat-" + chatID.uuidString
 
         currentTask = Task { [weak self] in
             defer {
@@ -2895,6 +2900,7 @@ private struct WelcomeShortcutCard: View {
 private struct WelcomeWorkspaceView: View {
     @Environment(\.appMotion) private var motion
     let onOpenNotebooks: () -> Void
+    let onOpenChat: () -> Void
     let records: [Rec]
     let phrase: String
 
@@ -3115,7 +3121,7 @@ private struct WelcomeWorkspaceView: View {
                         Text("Продолжить")
                             .font(Theme.serif(21, .bold))
                             .foregroundColor(Theme.text)
-                        NavigationLink(destination: AIChatListView()) {
+                        Button(action: onOpenChat) {
                             WelcomeShortcutCard(symbol: "sparkles", title: "Обсудить с ИИ", subtitle: "Задавай вопросы и разбирай сложные темы")
                         }
                         .buttonStyle(ElasticPressStyle())
@@ -3128,7 +3134,7 @@ private struct WelcomeWorkspaceView: View {
                     .opacity(settled ? 1 : 0)
                     .animation(motion.arrival?.delay(0.06), value: settled)
 
-                    Text("Выбери запись слева или продолжи работу с материалами.")
+                    Text("Открой нужный раздел через меню.")
                         .font(.footnote)
                         .foregroundColor(Theme.muted)
                         .frame(maxWidth: .infinity)
@@ -3193,11 +3199,8 @@ struct RecorderView: View {
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
-    @State private var showNotebooks = false
-    @State private var showBooks = false
     @State private var importAudio = false
     @State private var importing = false
-    @State private var showAIChat = false
     @State private var showFilterPanel = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
@@ -3256,108 +3259,6 @@ struct RecorderView: View {
         return g.id
     }
 
-    private var compactWorkspace: some View {
-        NavigationView {
-            ZStack(alignment: .bottom) {
-                Background()
-                List {
-                    statusRow
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-
-                    if groups.isEmpty {
-                        Text(query.isEmpty ? "Пока нет записей. Нажми на микрофон внизу." : "Ничего не найдено")
-                            .font(Theme.serif(16))
-                            .foregroundColor(Theme.muted)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-
-                    ForEach(groups) { g in
-                        Text(headerText(g))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Theme.muted)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-
-                        ForEach(g.items) { item in
-                            ZStack {
-                                NavigationLink(destination: DetailView(r: r, id: item.id)) {
-                                    EmptyView()
-                                }
-                                .opacity(0)
-                                RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
-                            }
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(
-                                top: compactRows ? 2 : 7,
-                                leading: 16,
-                                bottom: compactRows ? 2 : 7,
-                                trailing: 16
-                            ))
-                            .animation(motion.panel, value: compactRows)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                Button {
-                                    r.updateMeta(item.id) { $0.favorite.toggle() }
-                                } label: {
-                                    Label("Избранное", systemImage: "star")
-                                }
-                                .tint(.yellow)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    toDelete = item
-                                } label: {
-                                    Label("Удалить", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-
-                    Color.clear
-                        .frame(height: 96)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-                .listStyle(.plain)
-                .searchable(text: $query, prompt: "Поиск по тексту и резюме")
-
-                bottomNavigationBar
-            }
-            .navigationTitle("Записи")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack {
-                        Menu {
-                            Button { importAudio = true } label: {
-                                Label("Импорт записи WAV", systemImage: "square.and.arrow.down")
-                            }.disabled(importing)
-                            NavigationLink(destination: StudyLibraryView(recordings: r.recs)) {
-                                Label("Учебные материалы", systemImage: "books.vertical")
-                            }
-                            NavigationLink(destination: StudyLabView(recordings: r.recs)) {
-                                Label("Лаборатория и карточки", systemImage: "graduationcap")
-                            }
-                        } label: { Image(systemName: "graduationcap") }
-                        .accessibilityLabel("Учёба")
-                        filterButton
-                    }
-                }
-            }
-            WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true }, records: r.recs, phrase: r.phrase)
-        }
-        .navigationViewStyle(DoubleColumnNavigationViewStyle())
-
-    }
-
     private enum WorkspaceSection: String, CaseIterable, Identifiable {
         case day = "Мой день", recordings = "Записи", books = "Книги", notebooks = "Конспекты", chats = "ИИ", study = "Обучение"
         var id: String { rawValue }
@@ -3373,146 +3274,235 @@ struct RecorderView: View {
         }
     }
 
-    @State private var section: WorkspaceSection? = .recordings
-    @State private var selectedRecording: String?
-    @State private var columns: NavigationSplitViewVisibility = .all
-
-    private var wideWorkspace: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            List(selection: $section) {
-                ForEach(WorkspaceSection.allCases) { entry in
-                    Label(entry.rawValue, systemImage: entry.icon).tag(entry)
-                }
-                Section {
-                    Button { showSettings = true } label: {
-                        Label("Настройки", systemImage: "gearshape")
-                    }
-                    Button { r.toggle() } label: {
-                        Label("Новая запись", systemImage: "mic.fill")
-                    }
-                    .disabled(r.busy || r.finishing)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationTitle("Рекордер")
-            .navigationSplitViewColumnWidth(min: 155, ideal: 190, max: 250)
-        } content: {
-            Group {
-                switch section ?? .recordings {
-                case .recordings:
-                    List(selection: $selectedRecording) {
-                        statusRow
-                        ForEach(groups) { group in
-                            Section(headerText(group)) {
-                                ForEach(group.items) { item in
-                                    RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
-                                        .tag(item.id)
-                                        .swipeActions(edge: .leading) {
-                                            Button { r.updateMeta(item.id) { $0.favorite.toggle() } } label: {
-                                                Label("Избранное", systemImage: "star")
-                                            }.tint(.yellow)
-                                        }
-                                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                            Button(role: .destructive) { toDelete = item } label: {
-                                                Label("Удалить", systemImage: "trash")
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                    .searchable(text: $query, prompt: "Поиск по записям")
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarTrailing) { filterButton }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button { importAudio = true } label: { Image(systemName: "square.and.arrow.down") }
-                                .disabled(importing)
-                        }
-                    }
-                case .books:
-                    BooksLibraryView()
-                case .notebooks:
-                    NotebookLibraryView()
-                case .chats:
-                    NavigationStack { AIChatListView() }
-                case .day:
-                    List { Button("Обзор дня") { withAnimation(motion.panel) { columns = .detailOnly } } }
-                case .study:
-                    List {
-                        Button("Учебные материалы") { studyLabSelected = false }
-                        Button("Лаборатория и карточки") { studyLabSelected = true }
-                    }
-                }
-            }
-            .navigationTitle((section ?? .recordings).rawValue)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 360)
-        } detail: {
-            Group {
-                switch section ?? .recordings {
-                case .recordings:
-                    if let id = selectedRecording, r.recs.contains(where: { $0.id == id }) {
-                        DetailView(r: r, id: id).id(id)
-                    } else {
-                        WelcomeWorkspaceView(onOpenNotebooks: { section = .notebooks }, records: r.recs, phrase: r.phrase)
-                    }
-                case .day:
-                    WelcomeWorkspaceView(onOpenNotebooks: { section = .notebooks }, records: r.recs, phrase: r.phrase)
-                case .study:
-                    if studyLabSelected { StudyLabView(recordings: r.recs) }
-                    else { StudyLibraryView(recordings: r.recs) }
-                default:
-                    VStack(spacing: 12) {
-                        Image(systemName: (section ?? .recordings).icon).font(.system(size: 42, weight: .light))
-                        Text((section ?? .recordings).rawValue).font(Theme.serif(26, .bold))
-                        Text("Выбери материал в библиотеке").font(.subheadline)
-                    }
-                    .foregroundColor(Theme.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.bg)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        withAnimation(motion.panel) { columns = columns == .detailOnly ? .all : .detailOnly }
-                    } label: {
-                        Image(systemName: columns == .detailOnly ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
-                    }
-                    .accessibilityLabel("Переключить режим фокусировки")
-                }
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
-    }
-
-    // Keep one navigation hierarchy alive as the window folds or resizes.
-    @State private var workspaceWidthBand: Int = -1
-
-    private func adaptWorkspace(to width: CGFloat) {
-        let band = width < 600 ? 0 : (width < 960 ? 1 : 2)
-        guard band != workspaceWidthBand else { return }
-        workspaceWidthBand = band
-        withAnimation(motion.panel) {
-            switch band {
-            case 0: columns = .automatic
-            case 1: columns = .doubleColumn
-            default: columns = .all
-            }
-        }
-    }
-
+    @AppStorage("workspace.section") private var savedSection = "Записи"
+    @SceneStorage("workspace.record") private var selectedRecording: String?
+    @SceneStorage("workspace.book") private var bookKey = ""
+    @SceneStorage("workspace.note") private var noteKey = ""
+    @SceneStorage("workspace.chat") private var chatKey = ""
+    @ObservedObject private var books = BooksLibraryStore.shared
+    @ObservedObject private var notes = NotebookStore.shared
+    @ObservedObject private var chats = AIChatStore.shared
+    @State private var focused = false
     @State private var studyLabSelected = false
+    @State private var studyOpen = false
+
+    private var section: WorkspaceSection { WorkspaceSection(rawValue: savedSection) ?? .recordings }
+    private var book: LibraryBook? { books.books.first { $0.id.uuidString == bookKey } }
+    private var noteID: UUID? { notes.notebooks.first { $0.id.uuidString == noteKey }?.id }
+    private var chatID: UUID? { chats.chats.first { $0.id.uuidString == chatKey }?.id }
+    private var hasDetail: Bool {
+        switch section {
+        case .recordings: return r.recs.contains { $0.id == selectedRecording }
+        case .books: return book != nil
+        case .notebooks: return noteID != nil
+        case .chats: return chatID != nil
+        case .day: return true
+        case .study: return studyOpen
+        }
+    }
+
+    private func navigate(_ target: WorkspaceSection) {
+        withAnimation(motion.panel) {
+            focused = false
+            savedSection = target.rawValue
+        }
+    }
+
+    private func closeMaterial() {
+        withAnimation(motion.panel) {
+            focused = false
+            switch section {
+            case .books: bookKey = ""
+            case .notebooks: noteKey = ""
+            case .chats: chatKey = ""
+            case .recordings: selectedRecording = nil
+            case .study: studyOpen = false
+            case .day: savedSection = WorkspaceSection.recordings.rawValue
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Рекордер").font(Theme.serif(24, .bold)).padding(.vertical, 16)
+            ForEach(WorkspaceSection.allCases) { entry in
+                Button { navigate(entry) } label: {
+                    Label(entry.rawValue, systemImage: entry.icon)
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(entry == section ? Theme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                }
+                .foregroundColor(entry == section ? Theme.accent : Theme.text)
+                .accessibilityAddTraits(entry == section ? .isSelected : [])
+            }
+            Spacer()
+            Button { showSettings = true } label: { Label("Настройки", systemImage: "gearshape") }
+                .padding(10)
+        }
+        .buttonStyle(ElasticPressStyle())
+        .padding(.horizontal, 10)
+        .background(Theme.surface)
+    }
+
+    private var recordingsList: some View {
+        List {
+            statusRow
+            if groups.isEmpty {
+                Text(query.isEmpty && activeFilterCount == 0 ? "Нажми на микрофон, чтобы начать запись." : "Записей не найдено")
+                    .foregroundColor(Theme.muted)
+            }
+            ForEach(groups) { group in
+                Section(headerText(group)) {
+                    ForEach(group.items) { item in
+                        Button { selectedRecording = item.id; navigate(.recordings) } label: {
+                            RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(selectedRecording == item.id ? Theme.accent : Color.clear))
+                        }
+                        .buttonStyle(ElasticPressStyle())
+                        .listRowInsets(EdgeInsets(top: compactRows ? 2 : 7, leading: 10, bottom: compactRows ? 2 : 7, trailing: 10))
+                        .listRowSeparator(.hidden)
+                        .swipeActions(edge: .leading) {
+                            Button { r.updateMeta(item.id) { $0.favorite.toggle() } } label: {
+                                Label(item.meta.favorite ? "Из избранного" : "В избранное", systemImage: "star")
+                            }.tint(.yellow)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { toDelete = item } label: { Label("Удалить", systemImage: "trash") }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .searchable(text: $query, prompt: "Поиск записей")
+        .navigationTitle("Записи")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) { filterButton }
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { importAudio = true } label: { Label("Импорт WAV", systemImage: "square.and.arrow.down") }
+                    .disabled(importing)
+            }
+        }
+    }
+
+    @ViewBuilder private var materialList: some View {
+        switch section {
+        case .books:
+            BooksLibraryView(selection: bookKey) { bookKey = $0.uuidString }
+        case .notebooks:
+            NotebookLibraryView(selection: noteKey) { noteKey = $0.uuidString }
+        case .chats:
+            NavigationStack { AIChatListView(selection: chatKey) { chatKey = $0.uuidString } }
+        case .day, .recordings:
+            NavigationStack { recordingsList }.id(section)
+        case .study:
+            NavigationStack {
+                List {
+                    Button("Учебные материалы") { studyLabSelected = false; studyOpen = true }
+                    Button("Лаборатория и карточки") { studyLabSelected = true; studyOpen = true }
+                }.navigationTitle("Обучение")
+            }
+        }
+    }
+
+    private var overview: some View {
+        WelcomeWorkspaceView(onOpenNotebooks: { navigate(.notebooks) }, onOpenChat: { navigate(.chats) }, records: r.recs, phrase: r.phrase)
+    }
+
+    @ViewBuilder private var materialDetail: some View {
+        switch section {
+        case .recordings:
+            if let id = selectedRecording, hasDetail {
+                NavigationStack { DetailView(r: r, id: id) }.id(id)
+            } else { overview }
+        case .day: overview
+        case .books:
+            if let book { BookReaderView(book: book, onClose: closeMaterial).id(book.id) }
+            else { prompt("Выбери PDF или импортируй книгу") }
+        case .notebooks:
+            if let id = noteID { NotebookEditorView(notebookID: id, onClose: closeMaterial).id(id) }
+            else { prompt("Выбери или создай конспект") }
+        case .chats:
+            if let id = chatID { NavigationStack { AIChatConversationView(chatID: id) }.id(id) }
+            else { prompt("Открой диалог или начни новый") }
+        case .study:
+            NavigationStack {
+                if studyLabSelected { StudyLabView(recordings: r.recs) }
+                else { StudyLibraryView(recordings: r.recs) }
+            }.id(studyLabSelected)
+        }
+    }
+
+    private func prompt(_ title: String) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: section.icon).font(.largeTitle).foregroundColor(Theme.accent)
+            Text(title).font(Theme.serif(20)).multilineTextAlignment(.center)
+        }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+    }
+
+    private func controls(_ layout: WorkspaceLayout) -> some View {
+        HStack(spacing: 16) {
+            if layout.compact && hasDetail {
+                Button(action: closeMaterial) { Label("Назад", systemImage: "chevron.left").labelStyle(.iconOnly) }
+            }
+            if !layout.showsSidebar {
+                Menu {
+                    ForEach(WorkspaceSection.allCases) { entry in
+                        Button { navigate(entry) } label: { Label(entry.rawValue, systemImage: entry.icon) }
+                    }
+                    Divider()
+                    Button { showSettings = true } label: { Label("Настройки", systemImage: "gearshape") }
+                } label: { Label(section.rawValue, systemImage: "sidebar.left").lineLimit(1) }
+            } else {
+                Text(section.rawValue).font(Theme.serif(18, .bold))
+            }
+            Spacer()
+            if !layout.compact && hasDetail {
+                Button { withAnimation(motion.panel) { focused.toggle() } } label: {
+                    Label(focused ? "Вернуть панели" : "Фокус", systemImage: focused ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
+                        .labelStyle(.iconOnly)
+                }
+            }
+            if !layout.compact || hasDetail {
+                Button { r.toggle() } label: {
+                    Image(systemName: "mic.fill").foregroundColor(.white).frame(width: 36, height: 36).background(Theme.accent, in: Circle())
+                }.disabled(r.busy || r.finishing).accessibilityLabel("Новая запись")
+            }
+        }
+        .padding(.horizontal, 16).frame(minHeight: 46).background(Theme.surface)
+    }
+
+    private func workspace(_ layout: WorkspaceLayout) -> some View {
+        VStack(spacing: 0) {
+            controls(layout)
+            Divider()
+            HStack(spacing: 0) {
+                if layout.showsSidebar {
+                    sidebar.frame(width: 180)
+                    Divider()
+                }
+                if layout.showsList {
+                    materialList.frame(width: layout.listWidth).clipped()
+                    if layout.showsDetail { Divider() }
+                }
+                if layout.showsDetail {
+                    materialDetail.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(motion.panel, value: layout.showsSidebar)
+            .animation(motion.panel, value: layout.showsList)
+            if layout.compact && !hasDetail { bottomNavigationBar }
+        }
+        .onChange(of: hasDetail) { if !$0 { focused = false } }
+    }
 
     var body: some View {
-        GeometryReader { geometry in
-            wideWorkspace
-                .onAppear {
-                    adaptWorkspace(to: geometry.size.width)
-                }
-                .onChange(of: geometry.size.width) { width in
-                    adaptWorkspace(to: width)
-                }
+        GeometryReader { proxy in
+            workspace(WorkspaceLayout(width: proxy.size.width, detail: hasDetail, focus: focused && hasDetail && proxy.size.width >= 600))
         }
          .onAppear {
             if !started {
@@ -3525,9 +3515,6 @@ struct RecorderView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(r: r)
-        }
-        .fullScreenCover(isPresented: $showNotebooks) {
-            NotebookLibraryView()
         }
         .fileImporter(isPresented: $importAudio, allowedContentTypes: [.wav]) { result in
             guard case .success(let url) = result else { return }
@@ -3556,12 +3543,6 @@ struct RecorderView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showBooks) {
-            BooksLibraryView()
-        }
-        .sheet(isPresented: $showAIChat) {
-            NavigationView { AIChatListView() }
-        }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
         }
@@ -3581,9 +3562,9 @@ struct RecorderView: View {
 
     private var bottomNavigationBar: some View {
         HStack(spacing: 0) {
-            bottomNavigationItem(title: "Записи", symbol: "waveform", selected: true) {}
-            bottomNavigationItem(title: "Конспекты", symbol: "pencil.and.outline", selected: false) {
-                showNotebooks = true
+            bottomNavigationItem(title: "Записи", symbol: "waveform", selected: section == .recordings) { navigate(.recordings) }
+            bottomNavigationItem(title: "Конспекты", symbol: "pencil.and.outline", selected: section == .notebooks) {
+                navigate(.notebooks)
             }
             Button {
                 r.toggle()
@@ -3603,11 +3584,11 @@ struct RecorderView: View {
             .buttonStyle(ElasticPressStyle(prominent: true))
             .disabled(r.busy || r.finishing)
             .opacity(r.busy || r.finishing ? 0.4 : 1)
-            bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: false) {
-                showBooks = true
+            bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: section == .books) {
+                navigate(.books)
             }
-            bottomNavigationItem(title: "ИИ", symbol: "sparkles", selected: false) {
-                showAIChat = true
+            bottomNavigationItem(title: "ИИ", symbol: "sparkles", selected: section == .chats) {
+                navigate(.chats)
             }
         }
         .padding(.horizontal, 8)
@@ -3988,7 +3969,7 @@ struct DetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var item: Rec? { r.recs.first(where: { $0.id == id }) }
-    private var isWideLayout: Bool { horizontalSizeClass == .regular }
+    @State private var isWideLayout = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -4086,9 +4067,10 @@ struct DetailView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            if aiHub.activeRecID == id {
-                aiHub.stop()
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onAppear { isWideLayout = proxy.size.width >= 780 }
+                    .onChange(of: proxy.size.width) { isWideLayout = $0 >= 780 }
             }
         }
         .toolbar {
@@ -4869,7 +4851,8 @@ struct SettingsView: View {
 
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        return v == "2.0.0" ? "Версия \(v) · Beta" : "Версия \(v)"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return v == "2.0.0" ? "Версия \(v) · Beta \(build)" : "Версия \(v)"
     }
 
     var body: some View {
@@ -5349,7 +5332,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Picker("Цвет акцента", selection: $accentColor) {
-                Text("Терракотовый").tag(0)
+                Text("Синий").tag(0)
                 Text("Оливковый").tag(1)
                 Text("Бордовый").tag(2)
                 Text("Охра").tag(3)

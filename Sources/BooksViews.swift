@@ -250,13 +250,13 @@ private enum BooksError: LocalizedError {
 // MARK: - Экран библиотеки
 
 struct BooksLibraryView: View {
+    let selection: String
+    let open: (UUID) -> Void
     @Environment(\.appMotion) private var motion
     @Namespace private var shelfMotion
     @StateObject private var store = BooksLibraryStore.shared
-    @Environment(\.presentationMode) private var presentation
     @State private var showImporter = false
     @State private var searchText = ""
-    @State private var selectedBook: LibraryBook?
     @State private var bookToDelete: LibraryBook?
     @State private var selectedShelf = 0
 
@@ -284,7 +284,6 @@ struct BooksLibraryView: View {
                 Background()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        header
                         shelfPicker
 
                         if visibleBooks.isEmpty {
@@ -305,9 +304,6 @@ struct BooksLibraryView: View {
             .navigationTitle("Книги")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Готово") { presentation.wrappedValue.dismiss() }
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showImporter = true
@@ -327,9 +323,6 @@ struct BooksLibraryView: View {
                 case .success(let urls): store.importPDFs(urls)
                 case .failure(let error): store.errorMessage = error.localizedDescription
                 }
-            }
-            .fullScreenCover(item: $selectedBook) { book in
-                BookReaderView(book: book)
             }
             .alert("Не удалось выполнить действие", isPresented: Binding(
                 get: { store.errorMessage != nil },
@@ -355,31 +348,6 @@ struct BooksLibraryView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Ваша библиотека")
-                .font(Theme.serif(30, .bold))
-                .foregroundColor(Theme.text)
-            Text("Собирай книги, возвращайся к чтению и сохраняй важные страницы.")
-                .font(Theme.serif(15))
-                .foregroundColor(Theme.muted)
-            Button {
-                showImporter = true
-            } label: {
-                Label("Импортировать PDF", systemImage: "plus.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .background(Theme.accent, in: Capsule())
-            }
-            .buttonStyle(ElasticPressStyle())
-            .padding(.top, 5)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
     }
 
     private var shelfPicker: some View {
@@ -446,7 +414,7 @@ struct BooksLibraryView: View {
     private func bookRow(_ book: LibraryBook) -> some View {
         HStack(spacing: 14) {
             Button {
-                selectedBook = book
+                open(book.id)
             } label: {
                 HStack(spacing: 14) {
                     Group {
@@ -465,7 +433,7 @@ struct BooksLibraryView: View {
                             }
                         }
                     }
-                    .frame(width: 66, height: 88)
+                    .frame(width: 44, height: 62)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
 
                     VStack(alignment: .leading, spacing: 5) {
@@ -504,7 +472,7 @@ struct BooksLibraryView: View {
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selection == book.id.uuidString ? Theme.accent : Theme.line, lineWidth: 1))
         .contextMenu {
             Button(role: .destructive) {
                 bookToDelete = book
@@ -533,7 +501,9 @@ struct BookReaderView: View {
     @State private var focus = false
     @State private var preview: Double?
 
-    init(book: LibraryBook) {
+    let onClose: (() -> Void)?
+    init(book: LibraryBook, onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
         self.book = book
         _currentPage = State(initialValue: min(max(0, book.lastPage), max(0, book.pageCount - 1)))
     }
@@ -581,7 +551,7 @@ struct BookReaderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Закрыть") { presentation.wrappedValue.dismiss() }
+                    Button("Закрыть") { if let onClose { onClose() } else { presentation.wrappedValue.dismiss() } }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
