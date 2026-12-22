@@ -3259,7 +3259,7 @@ struct RecorderView: View {
         return g.id
     }
 
-    var body: some View {
+    private var compactWorkspace: some View {
         NavigationView {
             ZStack(alignment: .bottom) {
                 Background()
@@ -3358,6 +3358,147 @@ struct RecorderView: View {
             WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true }, records: r.recs, phrase: r.phrase)
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
+
+    }
+
+    private enum WorkspaceSection: String, CaseIterable, Identifiable {
+        case day = "Мой день", recordings = "Записи", books = "Книги", notebooks = "Конспекты", chats = "ИИ", study = "Обучение"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .day: return "sun.max"
+            case .recordings: return "waveform"
+            case .books: return "books.vertical"
+            case .notebooks: return "pencil.and.outline"
+            case .chats: return "sparkles"
+            case .study: return "graduationcap"
+            }
+        }
+    }
+
+    @State private var section: WorkspaceSection? = .recordings
+    @State private var selectedRecording: String?
+    @State private var columns: NavigationSplitViewVisibility = .all
+
+    private var wideWorkspace: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: $section) {
+                ForEach(WorkspaceSection.allCases) { entry in
+                    Label(entry.rawValue, systemImage: entry.icon).tag(entry)
+                }
+                Section {
+                    Button { showSettings = true } label: {
+                        Label("Настройки", systemImage: "gearshape")
+                    }
+                    Button { r.toggle() } label: {
+                        Label("Новая запись", systemImage: "mic.fill")
+                    }
+                    .disabled(r.busy || r.finishing)
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Рекордер")
+            .navigationSplitViewColumnWidth(min: 155, ideal: 190, max: 250)
+        } content: {
+            Group {
+                switch section ?? .recordings {
+                case .recordings:
+                    List(selection: $selectedRecording) {
+                        statusRow
+                        ForEach(groups) { group in
+                            Section(headerText(group)) {
+                                ForEach(group.items) { item in
+                                    RecRow(item: item, busy: r.busyID == item.id, progress: r.progress)
+                                        .tag(item.id)
+                                        .swipeActions(edge: .leading) {
+                                            Button { r.updateMeta(item.id) { $0.favorite.toggle() } } label: {
+                                                Label("Избранное", systemImage: "star")
+                                            }.tint(.yellow)
+                                        }
+                                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                            Button(role: .destructive) { toDelete = item } label: {
+                                                Label("Удалить", systemImage: "trash")
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .searchable(text: $query, prompt: "Поиск по записям")
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) { filterButton }
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button { importAudio = true } label: { Image(systemName: "square.and.arrow.down") }
+                                .disabled(importing)
+                        }
+                    }
+                case .books:
+                    BooksLibraryView()
+                case .notebooks:
+                    NotebookLibraryView()
+                case .chats:
+                    NavigationStack { AIChatListView() }
+                case .day:
+                    List { Button("Обзор дня") { columns = .detailOnly } }
+                case .study:
+                    List {
+                        Button("Учебные материалы") { studyLabSelected = false }
+                        Button("Лаборатория и карточки") { studyLabSelected = true }
+                    }
+                }
+            }
+            .navigationTitle((section ?? .recordings).rawValue)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 360)
+        } detail: {
+            Group {
+                switch section ?? .recordings {
+                case .recordings:
+                    if let id = selectedRecording, r.recs.contains(where: { $0.id == id }) {
+                        DetailView(r: r, id: id).id(id)
+                    } else {
+                        WelcomeWorkspaceView(onOpenNotebooks: { section = .notebooks }, records: r.recs, phrase: r.phrase)
+                    }
+                case .day:
+                    WelcomeWorkspaceView(onOpenNotebooks: { section = .notebooks }, records: r.recs, phrase: r.phrase)
+                case .study:
+                    if studyLabSelected { StudyLabView(recordings: r.recs) }
+                    else { StudyLibraryView(recordings: r.recs) }
+                default:
+                    VStack(spacing: 12) {
+                        Image(systemName: (section ?? .recordings).icon).font(.system(size: 42, weight: .light))
+                        Text((section ?? .recordings).rawValue).font(Theme.serif(26, .bold))
+                        Text("Выбери материал в библиотеке").font(.subheadline)
+                    }
+                    .foregroundColor(Theme.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.bg)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        columns = columns == .detailOnly ? .all : .detailOnly
+                    } label: {
+                        Image(systemName: columns == .detailOnly ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .accessibilityLabel("Переключить режим фокусировки")
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    @State private var studyLabSelected = false
+
+    var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                wideWorkspace
+            } else {
+                compactWorkspace
+            }
+        }
          .onAppear {
             if !started {
                 started = true
