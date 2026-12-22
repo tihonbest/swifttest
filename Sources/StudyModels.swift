@@ -22,6 +22,13 @@ struct LibraryBook: Codable, Identifiable, Equatable {
     }
 }
 
+struct HighlightBox: Codable, Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
 struct BookStudyEntry: Codable, Identifiable {
     var id = UUID()
     var page: Int
@@ -29,7 +36,7 @@ struct BookStudyEntry: Codable, Identifiable {
     var body: String
     var kind: String
     var createdAt = Date()
-    var highlights: [CGRect]?
+    var highlights: [HighlightBox]?
 }
 
 struct NotebookPage: Codable, Identifiable, Equatable {

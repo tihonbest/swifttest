@@ -751,7 +751,8 @@ private struct PDFBookView: UIViewRepresentable {
             for entry in entries where marks[entry.id] == nil {
                 guard entry.page >= 0, entry.page < doc.pageCount, let page = doc.page(at: entry.page) else { continue }
                 marks[entry.id] = (entry.highlights ?? []).map { rect in
-                    let mark = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
+                    let bounds = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+                    let mark = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
                     mark.color = UIColor.systemYellow.withAlphaComponent(0.45)
                     page.addAnnotation(mark)
                     return mark

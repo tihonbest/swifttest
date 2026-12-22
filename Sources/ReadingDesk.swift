@@ -179,7 +179,7 @@ final class ReadingSelection: ObservableObject {
         let lines = selection.selectionsByLine().map { $0.bounds(for: page) }
             .filter { !$0.isNull && !$0.isEmpty && !$0.isInfinite }
         guard !lines.isEmpty else { return nil }
-        return BookStudyEntry(page: index, title: "Цитата · с. \(index + 1)", body: text, kind: "quote", highlights: lines)
+        return BookStudyEntry(page: index, title: "Цитата · с. \(index + 1)", body: text, kind: "quote", highlights: lines.map { HighlightBox(x: Double($0.minX), y: Double($0.minY), width: Double($0.width), height: Double($0.height)) })
     }
 
     func chapters() -> [BookChapter] {

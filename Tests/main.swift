@@ -30,7 +30,7 @@ precondition(book.progress == 1)
 var note = BookStudyEntry(page: 1, title: "Цитата", body: "Текст", kind: "quote")
 let legacy = try decoder.decode(BookStudyEntry.self, from: encoder.encode(note))
 precondition(legacy.highlights == nil)
-note.highlights = [CGRect(x: 1, y: 4, width: 40, height: 7)]
+note.highlights = [HighlightBox(x: 1, y: 4, width: 40, height: 7)]
 let restored = try decoder.decode(BookStudyEntry.self, from: encoder.encode(note))
 precondition(restored.highlights == note.highlights)
 
