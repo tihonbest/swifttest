@@ -81,6 +81,7 @@ final class AIChatStore: ObservableObject {
     static let shared = AIChatStore()
 
     @Published private(set) var chats: [AIChat] = []
+    @Published var storageError: String?
 
     private let fileManager = FileManager.default
     private var storageURL: URL {
@@ -138,8 +139,10 @@ final class AIChatStore: ObservableObject {
         do {
             let data = try JSONEncoder().encode(chats)
             try data.write(to: storageURL, options: .atomic)
+            storageError = nil
         } catch {
-            // Keep the in-memory conversation available if storage is temporarily unavailable.
+            // Keep the in-memory conversation available, but make the persistence failure visible.
+            storageError = "Не удалось сохранить переписку. Проверь свободное место и доступ к хранилищу."
         }
     }
 }
@@ -196,6 +199,14 @@ struct AIChatListView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .alert("Не удалось сохранить переписку", isPresented: Binding(
+                get: { store.storageError != nil },
+                set: { if !$0 { store.storageError = nil } }
+            )) {
+                Button("Понятно", role: .cancel) { store.storageError = nil }
+            } message: {
+                Text(store.storageError ?? "")
+            }
             .overlay {
                 if store.chats.isEmpty {
                     VStack(spacing: 12) {
@@ -326,7 +337,11 @@ private struct AIChatConversationView: View {
                                     } else if aiHub.streamingText.isEmpty {
                                         Text("Думаю…").foregroundColor(Theme.muted)
                                     } else {
-                                        NotebookMarkdownView(markdown: aiHub.streamingText)
+                                        Text(aiHub.streamingText)
+                                            .font(.system(size: 16))
+                                            .foregroundColor(Theme.text)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -345,7 +360,8 @@ private struct AIChatConversationView: View {
                 }
                 .onChange(of: aiHub.streamingText) { _ in
                     if aiHub.isGenerating {
-                        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("streaming", anchor: .bottom) }
+                        // Avoid animating the entire scroll view for every streamed update.
+                        proxy.scrollTo("streaming", anchor: .bottom)
                     }
                 }
             }
@@ -640,7 +656,7 @@ private struct AIChatConversationView: View {
         let attachedImage = selectedImage
         let imageData = attachedImage.flatMap { optimizedImage($0).jpegData(compressionQuality: 0.68) }
         let visibleQuestion = question.isEmpty ? "Помоги решить задание на изображении." : question
-        isPreparingImage = true
+        isPreparingImage = imageData != nil
         inputFocused = false
 
         Task {
@@ -701,21 +717,13 @@ private struct AIChatConversationView: View {
             \(thinkingDirective)
             """
             let system = """
-            Ты — универсальный локальный ИИ-помощник внутри приложения. Отвечай на русском языке, если пользователь не попросил другой язык.
-            Давай прямые, точные и полезные ответы. Всегда оформляй ответ в читаемом Markdown, а не сплошным длинным текстом.
+            Ты — локальный ИИ-помощник. Отвечай на русском, если не попросили другой язык.
 
-            ПРАВИЛА СТРУКТУРЫ:
-            - Начинай с прямого ответа на вопрос.
-            - Если ответ состоит из нескольких смысловых частей, используй короткие заголовки второго уровня (##) и при необходимости подзаголовки (###).
-            - Перечисления и варианты оформляй маркированными списками; последовательность действий — нумерованным списком.
-            - Важные термины, выводы и значения выделяй **полужирным**.
-            - Для сравнений используй Markdown-таблицу, только если она действительно делает сравнение понятнее.
-            - Примеры программного кода оформляй fenced code blocks с указанием языка.
-            - Разбивай текст на короткие абзацы по 2–4 предложения.
-            - Не добавляй заголовки ради заголовков: для простого короткого ответа достаточно одного-двух аккуратных абзацев.
-            - Не оборачивай весь ответ в блок кода. Используй стандартный Markdown без HTML.
+            ГЛАВНОЕ ПРАВИЛО: не повторяй, не цитируй и не пересказывай сообщение пользователя вместо ответа. Определи, чего от тебя хотят, и сразу выполни просьбу или ответь на вопрос. Не начинай с переформулировки запроса. Если вопрос непонятен — задай один конкретный уточняющий вопрос. Если данных недостаточно — честно скажи об этом.
 
-            Учитывай историю разговора и связывай новые вопросы с предыдущим контекстом. Если не знаешь ответа или данных недостаточно, честно скажи об этом. Не выдумывай факты и источники.
+            Используй историю только для понимания контекста. Последнее сообщение пользователя — главная задача текущего ответа. Не продолжай старый ответ, если пользователь задал новую тему.
+
+            Пиши содержательно и естественно в Markdown: короткие абзацы, списки для последовательностей и **выделение** важных выводов. Не добавляй заголовки к коротким ответам и не выдумывай факты.
             """
             let modeInstructions: String
             switch activeMode {
@@ -730,6 +738,9 @@ private struct AIChatConversationView: View {
             }
             let configuredSystem = system + "\n\n" + modeInstructions
 
+            // OCR is complete; the generation phase must not keep showing the
+            // image-recognition status for text-only prompts or completed OCR.
+            isPreparingImage = false
             aiHub.runChat(systemPrompt: configuredSystem, userPrompt: prompt) { result, error in
                 isPreparingImage = false
                 if let result = result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

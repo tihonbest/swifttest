@@ -29,14 +29,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.demo
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: StudyIcon
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
-        CFBundleShortVersionString: "1.2.8"
-        CFBundleVersion: "30"
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "39"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

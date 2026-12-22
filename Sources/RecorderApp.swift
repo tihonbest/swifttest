@@ -57,15 +57,16 @@ struct RootView: View {
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
     @AppStorage("accentColor") private var accentColor = 0
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
+    @AppStorage("profileName") private var profileName = ""
 
     private var selectedAccent: Color {
         switch accentColor {
-        case 1: return Color(uiColor: Theme.ui(0x2563EB, 0x60A5FA))
-        case 2: return Color(uiColor: Theme.ui(0x16845B, 0x4ADE80))
-        case 3: return Color(uiColor: Theme.ui(0x7C3AED, 0xA78BFA))
-        case 4: return Color(uiColor: Theme.ui(0xD97706, 0xFBBF24))
-        default: return Color(uiColor: Theme.ui(0xC2185B, 0xF06292))
+        case 1: return Color(uiColor: Theme.ui(0x78836A, 0xA6B18F))
+        case 2: return Color(uiColor: Theme.ui(0x945B57, 0xC88C83))
+        case 3: return Color(uiColor: Theme.ui(0xB58A45, 0xD5AE69))
+        case 4: return Color(uiColor: Theme.ui(0x647782, 0x9AAEB8))
+        default: return Color(uiColor: Theme.ui(0xB9784F, 0xD99A70))
         }
     }
 
@@ -80,8 +81,12 @@ struct RootView: View {
     var body: some View {
         ZStack {
             RecorderView()
-            if !hasCompletedOnboarding {
+            if !hasCompletedOnboardingV2 {
                 FirstLaunchOnboardingView()
+                    .transition(.opacity)
+                    .zIndex(2)
+            } else if profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ProfileNameView()
                     .transition(.opacity)
                     .zIndex(2)
             } else if locked {
@@ -139,9 +144,71 @@ struct LockView: View {
     }
 }
 
+// MARK: - Имя пользователя после знакомства с приложением
+
+private struct ProfileNameView: View {
+    @AppStorage("profileName") private var profileName = ""
+    @State private var draft = ""
+
+    var body: some View {
+        ZStack {
+            Background()
+            VStack(spacing: 22) {
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 92, height: 92)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+
+                VStack(spacing: 9) {
+                    Text("Как к тебе обращаться?")
+                        .font(Theme.serif(30, .bold))
+                        .foregroundColor(Theme.text)
+                        .multilineTextAlignment(.center)
+                    Text("Мы будем использовать имя в приветствиях и персональных обзорах. Его можно изменить позже.")
+                        .font(Theme.serif(17))
+                        .foregroundColor(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 430)
+                }
+
+                TextField("Твоё имя", text: $draft)
+                    .textContentType(.givenName)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .font(Theme.serif(20))
+                    .padding(16)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                    .frame(maxWidth: 420)
+
+                Button {
+                    let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleaned.isEmpty else { return }
+                    profileName = String(cleaned.prefix(40))
+                } label: {
+                    Text("Продолжить")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 420)
+                        .frame(height: 54)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
 // MARK: - Тема и форматы
 
 enum Theme {
+    // Semantic palette for the Warm Editorial design system.
+    // Keep every screen on these shared tokens instead of defining local colors.
     static func ui(_ light: UInt32, _ dark: UInt32) -> UIColor {
         UIColor { (trait: UITraitCollection) -> UIColor in
             let v = trait.userInterfaceStyle == .dark ? dark : light
@@ -152,27 +219,30 @@ enum Theme {
         }
     }
 
-    static let uiBg = ui(0xFAF6F0, 0x1C1917)
-    static let uiText = ui(0x2B2623, 0xF1EBE4)
+    // Paper-like light surfaces and a warm charcoal dark appearance.
+    static let uiBg = ui(0xF7F1E8, 0x191613)
+    static let uiText = ui(0x302820, 0xF3EADF)
 
     static let bg = Color(uiColor: uiBg)
-    static let surface = Color(uiColor: ui(0xFFFFFF, 0x26211F))
+    static let surface = Color(ui(0xFFFCF6, 0x25201B))
     static let text = Color(uiColor: uiText)
-    static let muted = Color(uiColor: ui(0x7A706A, 0xA39A92))
-    static let line = Color(uiColor: ui(0xE8DFD4, 0x3A3330))
-    // Цвет акцента можно менять в настройках без перезапуска приложения.
+    static let muted = Color(uiColor: ui(0x81766B, 0xADA094))
+    static let line = Color(uiColor: ui(0xE7DCCD, 0x40372F))
+    static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x302821))
+
+    // Accent choices stay within the editorial palette and remain legible in both appearances.
     static var accent: Color {
         switch UserDefaults.standard.integer(forKey: "accentColor") {
-        case 1: return Color(uiColor: ui(0x2563EB, 0x60A5FA)) // Синий
-        case 2: return Color(uiColor: ui(0x16845B, 0x4ADE80)) // Зелёный
-        case 3: return Color(uiColor: ui(0x7C3AED, 0xA78BFA)) // Фиолетовый
-        case 4: return Color(uiColor: ui(0xD97706, 0xFBBF24)) // Янтарный
-        default: return Color(uiColor: ui(0xC2185B, 0xF06292)) // Розовый
+        case 1: return Color(uiColor: ui(0x78836A, 0xA6B18F)) // Olive
+        case 2: return Color(uiColor: ui(0x945B57, 0xC88C83)) // Muted burgundy
+        case 3: return Color(uiColor: ui(0xB58A45, 0xD5AE69)) // Ochre
+        case 4: return Color(uiColor: ui(0x647782, 0x9AAEB8)) // Slate
+        default: return Color(uiColor: ui(0xB9784F, 0xD99A70)) // Terracotta
         }
     }
     static var accentSoft: Color { accent.opacity(0.14) }
 
-    // PT Serif подключается при сборке; если файлов нет, берётся системный шрифт с засечками
+    // PT Serif is bundled with the app; fall back gracefully if a font file is unavailable.
     static let hasPT: Bool = UIFont.familyNames.contains("PT Serif")
 
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
@@ -356,9 +426,14 @@ enum Store {
         return m
     }
 
-    static func saveMeta(_ id: String, _ m: Meta) {
-        if let d = try? JSONEncoder().encode(m) {
-            try? d.write(to: json(id), options: .atomic)
+    @discardableResult
+    static func saveMeta(_ id: String, _ m: Meta) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(m)
+            try data.write(to: json(id), options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 }
@@ -576,63 +651,116 @@ enum WavTools {
         AVLinearPCMIsBigEndianKey: false
     ]
 
-    // Чинит заголовок WAV, если приложение закрылось посреди записи
-    static func repair(_ url: URL) {
-        guard let h = try? FileHandle(forUpdating: url) else { return }
-        defer { try? h.close() }
-        let total = Int((try? h.seekToEnd()) ?? 0)
-        guard total > 44 else { return }
-        try? h.seek(toOffset: 0)
-        guard let head = try? h.read(upToCount: 512), head.count >= 44 else { return }
-        var off = 12
-        var dataPos = -1
-        var dataSize = 0
-        while off + 8 <= head.count {
-            let tag = String(decoding: head[off..<(off + 4)], as: UTF8.self)
-            let size = Int(head[off + 4]) | (Int(head[off + 5]) << 8) | (Int(head[off + 6]) << 16) | (Int(head[off + 7]) << 24)
+    // Repairs a truncated WAV header. Invalid or unreadable parts fail loudly:
+    // silently skipping one part would produce a plausible but incomplete recording.
+    static func repair(_ url: URL) throws {
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+
+        let total = Int(try handle.seekToEnd())
+        guard total >= 44 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Аудиочасть слишком мала для корректного WAV-файла."])
+        }
+
+        try handle.seek(toOffset: 0)
+        let header = try handle.read(upToCount: 512) ?? Data()
+        guard header.count >= 44 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать заголовок WAV."])
+        }
+
+        var offset = 12
+        var dataPosition: Int?
+        while offset + 8 <= header.count {
+            let tag = String(decoding: header[offset..<(offset + 4)], as: UTF8.self)
+            let rawSize = UInt32(header[offset + 4])
+                | (UInt32(header[offset + 5]) << 8)
+                | (UInt32(header[offset + 6]) << 16)
+                | (UInt32(header[offset + 7]) << 24)
+            let chunkSize = Int(rawSize)
             if tag == "data" {
-                dataPos = off
-                dataSize = size
+                dataPosition = offset
                 break
             }
-            off += 8 + size + (size & 1)
+            let next = offset + 8 + chunkSize + (chunkSize & 1)
+            guard next > offset, next <= header.count else {
+                throw NSError(domain: "RecorderApp.WAV", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "Структура WAV повреждена до аудиоданных."])
+            }
+            offset = next
         }
-        guard dataPos >= 0 else { return }
-        let real = total - (dataPos + 8)
-        if dataSize == real { return }
-        func le(_ v: Int) -> Data {
-            var x = UInt32(truncatingIfNeeded: v)
-            return Data(bytes: &x, count: 4)
+
+        guard let dataPosition else {
+            throw NSError(domain: "RecorderApp.WAV", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "В WAV-файле не найден аудиоблок."])
         }
-        try? h.seek(toOffset: UInt64(dataPos + 4))
-        try? h.write(contentsOf: le(real))
-        try? h.seek(toOffset: 4)
-        try? h.write(contentsOf: le(total - 8))
+
+        let actualDataSize = total - (dataPosition + 8)
+        guard actualDataSize >= 0 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: "Некорректная длина аудиоблока WAV."])
+        }
+        let declaredDataSize = Int(header[dataPosition + 4])
+            | (Int(header[dataPosition + 5]) << 8)
+            | (Int(header[dataPosition + 6]) << 16)
+            | (Int(header[dataPosition + 7]) << 24)
+        if declaredDataSize == actualDataSize { return }
+
+        func littleEndian(_ value: Int) -> Data {
+            var number = UInt32(clamping: value)
+            return withUnsafeBytes(of: &number) { Data($0) }
+        }
+
+        try handle.seek(toOffset: UInt64(dataPosition + 4))
+        try handle.write(contentsOf: littleEndian(actualDataSize))
+        try handle.seek(toOffset: 4)
+        try handle.write(contentsOf: littleEndian(total - 8))
     }
 
-    // Склеивает части записи в один WAV
+    // Merges every part or fails. A partial merge is never reported as complete.
     static func merge(_ parts: [URL], into out: URL) throws {
-        try? FileManager.default.removeItem(at: out)
-        let outFile = try AVAudioFile(forWriting: out, settings: settings)
-        for p in parts {
-            repair(p)
-            guard let f = try? AVAudioFile(forReading: p) else { continue }
-            guard f.processingFormat.sampleRate == 16000, f.processingFormat.channelCount == 1 else { continue }
-            guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 16000 * 30) else { continue }
-            var finished = false
-            while !finished && f.framePosition < f.length {
+        guard !parts.isEmpty else {
+            throw NSError(domain: "RecorderApp.WAV", code: 6,
+                          userInfo: [NSLocalizedDescriptionKey: "Нет аудиочастей для объединения."])
+        }
+        if FileManager.default.fileExists(atPath: out.path) {
+            try FileManager.default.removeItem(at: out)
+        }
+        let output = try AVAudioFile(forWriting: out, settings: settings)
+
+        for part in parts {
+            try repair(part)
+            let input = try AVAudioFile(forReading: part)
+            guard input.processingFormat.sampleRate == 16000,
+                  input.processingFormat.channelCount == 1 else {
+                throw NSError(domain: "RecorderApp.WAV", code: 7,
+                              userInfo: [NSLocalizedDescriptionKey: "Аудиочасть имеет неподдерживаемый формат."])
+            }
+            guard let buffer = AVAudioPCMBuffer(
+                pcmFormat: input.processingFormat,
+                frameCapacity: 16000 * 30
+            ) else {
+                throw NSError(domain: "RecorderApp.WAV", code: 8,
+                              userInfo: [NSLocalizedDescriptionKey: "Не удалось подготовить буфер для объединения аудио."])
+            }
+
+            var finishedReading = false
+            while !finishedReading && input.framePosition < input.length {
                 try autoreleasepool {
-                    try f.read(into: buf)
-                    if buf.frameLength == 0 {
-                        finished = true
+                    try input.read(into: buffer)
+                    if buffer.frameLength == 0 {
+                        finishedReading = true
                         return
                     }
-                    try outFile.write(from: buf)
+                    try output.write(from: buffer)
                 }
             }
         }
-        if outFile.length == 0 {
-            throw NSError(domain: "wav", code: 3, userInfo: [NSLocalizedDescriptionKey: "Не удалось склеить части"])
+
+        guard output.length > 0 else {
+            throw NSError(domain: "RecorderApp.WAV", code: 9,
+                          userInfo: [NSLocalizedDescriptionKey: "Объединённая запись оказалась пустой."])
         }
     }
 }
@@ -660,6 +788,8 @@ final class Capture {
 
     var onLevel: ((Float, Double) -> Void)?
     var onChunk: (([Float], Double) -> Void)?
+    var onError: ((String) -> Void)?
+    private var didReportStorageError = false
 
     private var configObserver: NSObjectProtocol?
 
@@ -731,8 +861,15 @@ final class Capture {
         let n = Int(out.frameLength)
         guard let ch = out.floatChannelData?[0] else { return }
 
-        if let f = file {
-            try? f.write(from: out)
+        guard let f = file else {
+            reportStorageError("Не удалось открыть следующий аудиофайл.")
+            return
+        }
+        do {
+            try f.write(from: out)
+        } catch {
+            reportStorageError("Не удалось сохранить аудио: \\(error.localizedDescription)")
+            return
         }
         framesInPart += n
         totalFrames += n
@@ -758,7 +895,19 @@ final class Capture {
         }
 
         if framesInPart >= partFrames {
-            try? openPart()
+            do {
+                try openPart()
+            } catch {
+                reportStorageError("Не удалось создать следующую часть записи: \\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func reportStorageError(_ message: String) {
+        guard !didReportStorageError else { return }
+        didReportStorageError = true
+        DispatchQueue.main.async { [weak self] in
+            self?.onError?(message)
         }
     }
 
@@ -840,6 +989,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var liveNote = ""
 
     private var capture: Capture?
+    private var captureStorageFailure: String?
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
     private var sessionID = ""
@@ -860,17 +1010,25 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         transcriptionLock.unlock()
     }
 
-    private func persistTranscriptionProgress(_ id: String, segments: [Seg], model: String, timestamps: Bool) -> Bool {
+    private func persistTranscriptionProgress(_ id: String, segments: [Seg], model: String, timestamps: Bool) -> String? {
         transcriptionLock.lock()
         defer { transcriptionLock.unlock() }
-        guard !cancelledTranscriptions.contains(id) else { return false }
-        let rendered = Recorder.render(segments, ts: timestamps)
-        try? rendered.write(to: Store.txt(id), atomically: true, encoding: .utf8)
-        var meta = Store.loadMeta(id)
-        meta.segs = segments
-        meta.model = model
-        Store.saveMeta(id, meta)
-        return true
+        guard !cancelledTranscriptions.contains(id) else { return "cancelled" }
+
+        do {
+            let rendered = Recorder.render(segments, ts: timestamps)
+            try rendered.write(to: Store.txt(id), atomically: true, encoding: .utf8)
+            var meta = Store.loadMeta(id)
+            meta.segs = segments
+            meta.model = model
+            guard Store.saveMeta(id, meta) else {
+                throw NSError(domain: "RecorderApp.Storage", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Не удалось сохранить метаданные расшифровки."])
+            }
+            return nil
+        } catch {
+            return "Не удалось сохранить прогресс расшифровки: \(error.localizedDescription)"
+        }
     }
 
     // расшифровка на лету
@@ -976,7 +1134,10 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func updateMeta(_ id: String, _ f: (inout Meta) -> Void) {
         var m = Store.loadMeta(id)
         f(&m)
-        Store.saveMeta(id, m)
+        guard Store.saveMeta(id, m) else {
+            status = "Не удалось сохранить изменения записи. Проверьте свободное место и доступ к хранилищу."
+            return
+        }
         if let i = recs.firstIndex(where: { $0.id == id }) { recs[i].meta = m }
     }
 
@@ -1056,6 +1217,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func beginSession() {
         stopPlay()
+        captureStorageFailure = nil
         markList = []
         markCount = 0
         elapsed = 0
@@ -1086,6 +1248,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         cap.onChunk = { [weak self] samples, start in
             DispatchQueue.main.async { self?.enqueueLive(samples, start) }
+        }
+        cap.onError = { [weak self] message in
+            guard let self, self.isRecording else { return }
+            self.captureStorageFailure = message
+            self.stopSession()
         }
         do {
             try cap.start()
@@ -1177,7 +1344,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if parts.isEmpty {
             try? FileManager.default.removeItem(at: dir)
             liveActive = false
-            status = "Запись пустая"
+            status = captureStorageFailure.map { _ in "Запись не сохранена: \\($0)" } ?? "Запись пустая"
+            captureStorageFailure = nil
             return
         }
         finishing = true
@@ -1189,9 +1357,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = true
             if parts.count == 1 {
-                WavTools.repair(parts[0])
-                try? FileManager.default.removeItem(at: dest)
                 do {
+                    try WavTools.repair(parts[0])
+                    if FileManager.default.fileExists(atPath: dest.path) {
+                        try FileManager.default.removeItem(at: dest)
+                    }
                     try FileManager.default.moveItem(at: parts[0], to: dest)
                 } catch {
                     ok = false
@@ -1222,7 +1392,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !ok {
             finishing = false
             liveActive = false
-            status = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
+            let mergeMessage = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
+            status = captureStorageFailure.map { _ in "\\(mergeMessage). Ошибка записи: \\($0)" } ?? mergeMessage
+            captureStorageFailure = nil
             return
         }
         if partsCount <= 1 {
@@ -1254,7 +1426,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 try? FileManager.default.removeItem(at: Store.backupDir(id))
             }
             reload()
-            status = "Готово"
+            status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Готово"
+            captureStorageFailure = nil
             notifyDone(id)
             pump()
         } else {
@@ -1267,7 +1440,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if autoTranscribe { enqueueOnly(id) }
             reload()
             if queue.isEmpty {
-                status = "Запись сохранена"
+                status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
+                captureStorageFailure = nil
             } else {
                 pump()
             }
@@ -1494,7 +1668,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                             return
                         }
                         segs.append(contentsOf: part)
-                        if !self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                        if let storageFailure = self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                            if storageFailure != "cancelled" { failed = storageFailure }
                             finished = true
                             return
                         }
@@ -2666,6 +2841,336 @@ struct RecRow: View {
     }
 }
 
+// MARK: - Пустая рабочая область на iPad
+
+private struct WelcomeShortcutCard: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundColor(Theme.accent)
+                .frame(width: 42, height: 42)
+                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.text)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.right")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Theme.muted)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.line, lineWidth: 0.8)
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private struct WelcomeWorkspaceView: View {
+    let onOpenNotebooks: () -> Void
+    let records: [Rec]
+    let phrase: String
+
+    @AppStorage("profileName") private var profileName = ""
+    @ObservedObject private var chatStore = AIChatStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var now = Date()
+    @State private var settled = false
+    @State private var greetingVariant = 0
+
+    private var todayRecords: [Rec] {
+        records.filter { rec in
+            guard let date = rec.date else { return false }
+            return Calendar.current.isDateInToday(date)
+        }
+    }
+
+    private var pendingTranscriptions: Int {
+        todayRecords.filter { $0.hasAudio && !$0.done }.count
+    }
+
+    private var extractedTasks: [String] {
+        var collected: [String] = []
+        var seenTasks = Set<String>()
+        for record in todayRecords {
+            for artifact in record.meta.aiArtifacts where artifact.kind == AITaskPreset.tasks.rawValue {
+                for rawLine in artifact.result.components(separatedBy: .newlines) {
+                    var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !line.isEmpty else { continue }
+                    if line.hasPrefix("- ") || line.hasPrefix("• ") || line.hasPrefix("* ") {
+                        line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    } else if let range = line.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
+                        line.removeSubrange(range)
+                    } else {
+                        continue
+                    }
+                    let lower = line.lowercased()
+                    let normalizedTask = line
+                        .split(whereSeparator: { $0.isWhitespace })
+                        .joined(separator: " ")
+                        .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    guard line.count > 3,
+                          !lower.hasPrefix("возможные задачи"),
+                          !lower.hasPrefix("задачи не найдены"),
+                          seenTasks.insert(normalizedTask).inserted else { continue }
+                    collected.append(line)
+                    if collected.count == 5 { return collected }
+                }
+            }
+        }
+        return collected
+    }
+
+    private var latestAssistantThought: String? {
+        for chat in chatStore.chats.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            if let message = chat.messages.last(where: { $0.role == .assistant }) {
+                let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { return String(text.prefix(180)) }
+            }
+        }
+        return nil
+    }
+
+    private var timeGreeting: String {
+        let hour = Calendar.current.component(.hour, from: now)
+        let greeting: String
+        switch hour {
+        case 5..<12: greeting = "Доброе утро"
+        case 12..<18: greeting = "Добрый день"
+        case 18..<23: greeting = "Добрый вечер"
+        default: greeting = "Спокойной ночи"
+        }
+        return "\(greeting), \(profileName)!"
+    }
+
+    private var contextualGreeting: String {
+        let variants = [
+            "Рад, что ты снова здесь. Продолжим с того места, где остановились?",
+            "Твоё пространство для идей и знаний уже готово.",
+            "Новый заход — новая возможность разобраться в чём-то интересном."
+        ]
+        let opening = variants[greetingVariant % variants.count]
+        let recentChat = chatStore.chats.sorted { $0.updatedAt > $1.updatedAt }.first
+        if let recentChat, !recentChat.messages.isEmpty {
+            return "\(opening) В последнем чате: «\(recentChat.title)»."
+        }
+        return opening
+    }
+
+    private var eveningPhraseVisible: Bool {
+        Calendar.current.component(.hour, from: now) >= 19 && !phrase.isEmpty
+    }
+
+    var body: some View {
+        ZStack {
+            Background()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(timeGreeting)
+                            .font(Theme.serif(settled ? 27 : 34, .bold))
+                            .foregroundColor(Theme.text)
+                        Text(contextualGreeting)
+                            .font(Theme.serif(16))
+                            .foregroundColor(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, settled ? 8 : 42)
+                    .animation(.spring(response: 0.75, dampingFraction: 0.86), value: settled)
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Мой день")
+                                .font(Theme.serif(27, .bold))
+                                .foregroundColor(Theme.text)
+                            Spacer()
+                            Text(Fmt.day.string(from: now))
+                                .font(.caption)
+                                .foregroundColor(Theme.muted)
+                        }
+
+                        HStack(spacing: 12) {
+                            dayMetric(value: "\(todayRecords.count)", title: "Записей", symbol: "waveform")
+                            dayMetric(value: "\(pendingTranscriptions)", title: "Ждут текста", symbol: "text.magnifyingglass")
+                        }
+
+                        if !extractedTasks.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label("Задачи из записей", systemImage: "checklist")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(Theme.text)
+                                    Spacer()
+                                    Text("\(extractedTasks.count)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(Theme.accent)
+                                }
+                                ForEach(Array(extractedTasks.enumerated()), id: \.offset) { _, task in
+                                    HStack(alignment: .top, spacing: 9) {
+                                        Image(systemName: "circle")
+                                            .font(.system(size: 8, weight: .medium))
+                                            .foregroundColor(Theme.accent)
+                                            .padding(.top, 5)
+                                        Text(task)
+                                            .font(Theme.serif(14))
+                                            .foregroundColor(Theme.text)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .lineLimit(3)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                        }
+
+                        if let latest = todayRecords.first {
+                            HStack(spacing: 12) {
+                                Image(systemName: "waveform")
+                                    .foregroundColor(Theme.accent)
+                                    .frame(width: 38, height: 38)
+                                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Последняя запись")
+                                        .font(.caption)
+                                        .foregroundColor(Theme.muted)
+                                    Text(latest.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(Theme.text)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .padding(13)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                        }
+
+                        if let thought = latestAssistantThought {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Последняя важная мысль", systemImage: "lightbulb")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Theme.accent)
+                                Text(thought)
+                                    .font(Theme.serif(15))
+                                    .foregroundColor(Theme.text)
+                                    .lineLimit(4)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                        }
+
+                        if eveningPhraseVisible {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Фраза дня", systemImage: "quote.opening")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Theme.accent)
+                                Text("«\(phrase)»")
+                                    .font(Theme.serif(17, .medium))
+                                    .foregroundColor(Theme.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(15)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .opacity(settled ? 1 : 0)
+                    .offset(y: settled ? 0 : 18)
+                    .animation(.easeOut(duration: 0.55), value: settled)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Продолжить")
+                            .font(Theme.serif(21, .bold))
+                            .foregroundColor(Theme.text)
+                        NavigationLink(destination: AIChatListView()) {
+                            WelcomeShortcutCard(symbol: "sparkles", title: "Обсудить с ИИ", subtitle: "Задавай вопросы и разбирай сложные темы")
+                        }
+                        .buttonStyle(.plain)
+                        Button(action: onOpenNotebooks) {
+                            WelcomeShortcutCard(symbol: "book.closed", title: "Открыть конспекты", subtitle: "Пиши от руки и собирай учебные материалы")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(settled ? 1 : 0)
+                    .animation(.easeOut(duration: 0.55).delay(0.08), value: settled)
+
+                    Text("Выбери запись слева или продолжи работу с материалами.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.muted)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 2)
+                }
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(28)
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+        .onAppear {
+            now = Date()
+            greetingVariant = UserDefaults.standard.integer(forKey: "welcomeGreetingVariant")
+            UserDefaults.standard.set(greetingVariant + 1, forKey: "welcomeGreetingVariant")
+            withAnimation(.spring(response: 0.8, dampingFraction: 0.86).delay(0.65)) {
+                settled = true
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { now = Date() }
+        }
+        .task {
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+    }
+
+    private func dayMetric(value: String, title: String, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundColor(Theme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value)
+                    .font(Theme.serif(23, .bold))
+                    .foregroundColor(Theme.text)
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+    }
+}
+
 // MARK: - Главный экран
 
 struct RecorderView: View {
@@ -2678,11 +3183,13 @@ struct RecorderView: View {
     @State private var toDelete: Rec? = nil
     @State private var showSettings = false
     @State private var showNotebooks = false
+    @State private var showBooks = false
+    @State private var showAIChat = false
+    @State private var showFilterPanel = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var onlyFav = false
     @State private var onlyWithAI = false
     @State private var subjectFilter = ""
-    @State private var showFilterPopover = false
     @State private var started = false
 
     private var filtered: [Rec] {
@@ -2741,12 +3248,6 @@ struct RecorderView: View {
             ZStack(alignment: .bottom) {
                 Background()
                 List {
-                    if !r.phrase.isEmpty {
-                        phraseBlock
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-
                     statusRow
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -2809,7 +3310,7 @@ struct RecorderView: View {
                 .listStyle(.plain)
                 .searchable(text: $query, prompt: "Поиск по тексту и резюме")
 
-                recordButton
+                bottomNavigationBar
             }
             .navigationTitle("Записи")
             .toolbar {
@@ -2821,34 +3322,21 @@ struct RecorderView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        NavigationLink(destination: StudyLibraryView(recordings: r.recs)) {
-                            Image(systemName: "books.vertical")
-                        }
-                        .accessibilityLabel("Study Library")
-
-                        NavigationLink(destination: StudyLabView(recordings: r.recs)) {
-                            Image(systemName: "graduationcap")
-                        }
-                        .accessibilityLabel("Умная лаборатория")
-
-                        NavigationLink(destination: AIChatListView()) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                        }
-                        .accessibilityLabel("ИИ")
-
-                        if horizontalSizeClass == .regular {
-                            Button {
-                                showNotebooks = true
-                            } label: {
-                                Image(systemName: "book.closed")
+                    HStack {
+                        Menu {
+                            NavigationLink(destination: StudyLibraryView(recordings: r.recs)) {
+                                Label("Учебные материалы", systemImage: "books.vertical")
                             }
-                            .accessibilityLabel("Конспекты")
-                        }
-                        filterMenu
+                            NavigationLink(destination: StudyLabView(recordings: r.recs)) {
+                                Label("Лаборатория и карточки", systemImage: "graduationcap")
+                            }
+                        } label: { Image(systemName: "graduationcap") }
+                        .accessibilityLabel("Учёба")
+                        filterButton
                     }
                 }
             }
+            WelcomeWorkspaceView(onOpenNotebooks: { showNotebooks = true }, records: r.recs, phrase: r.phrase)
         }
         .navigationViewStyle(DoubleColumnNavigationViewStyle())
          .onAppear {
@@ -2863,8 +3351,14 @@ struct RecorderView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(r: r)
         }
-        .sheet(isPresented: $showNotebooks) {
+        .fullScreenCover(isPresented: $showNotebooks) {
             NotebookLibraryView()
+        }
+        .fullScreenCover(isPresented: $showBooks) {
+            BooksLibraryView()
+        }
+        .sheet(isPresented: $showAIChat) {
+            NavigationView { AIChatListView() }
         }
         .fullScreenCover(isPresented: Binding(get: { r.isRecording }, set: { _ in })) {
             RecordingView(r: r)
@@ -2883,149 +3377,171 @@ struct RecorderView: View {
         }
     }
 
-    private var recordButton: some View {
-        Button {
-            r.toggle()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Theme.accent)
-                    .frame(width: 68, height: 68)
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 4)
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundColor(.white)
+    private var bottomNavigationBar: some View {
+        HStack(spacing: 0) {
+            bottomNavigationItem(title: "Записи", symbol: "waveform", selected: true) {}
+            bottomNavigationItem(title: "Папки", symbol: "folder", selected: false) {
+                showNotebooks = true
+            }
+            Button {
+                r.toggle()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Theme.accent)
+                        .frame(width: 58, height: 58)
+                        .shadow(color: Theme.accent.opacity(0.28), radius: 9, y: 4)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SoftPressStyle())
+            .disabled(r.busy || r.finishing)
+            .opacity(r.busy || r.finishing ? 0.4 : 1)
+            bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: false) {
+                showBooks = true
+            }
+            bottomNavigationItem(title: "ИИ", symbol: "sparkles", selected: false) {
+                showAIChat = true
             }
         }
-        .buttonStyle(SoftPressStyle())
-        .disabled(r.busy || r.finishing)
-        .opacity(r.busy || r.finishing ? 0.4 : 1)
-        .padding(.bottom, 16)
+        .padding(.horizontal, 8)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background {
+            Theme.surface
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Theme.line).frame(height: 0.7)
+                }
+                .ignoresSafeArea(edges: .bottom)
+        }
     }
 
-    private var filterMenu: some View {
+    private func bottomNavigationItem(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                Text(title)
+                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
+            }
+            .foregroundColor(selected ? Theme.accent : Theme.muted)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var activeFilterCount: Int {
+        (onlyFav ? 1 : 0) + (onlyWithAI ? 1 : 0) + (subjectFilter.isEmpty ? 0 : 1)
+    }
+
+    private var filterButton: some View {
         Button {
-            showFilterPopover = true
+            showFilterPanel = true
         } label: {
-            Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Image(systemName: activeFilterCount == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .symbolRenderingMode(.hierarchical)
+                .overlay(alignment: .topTrailing) {
+                    if activeFilterCount > 0 {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 8, height: 8)
+                            .offset(x: 2, y: -2)
+                    }
+                }
         }
-        .accessibilityLabel("Фильтры записей")
-        .popover(isPresented: $showFilterPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            filterPopover
+        .accessibilityLabel(activeFilterCount == 0 ? "Фильтры" : "Фильтры, активных: \(activeFilterCount)")
+        .popover(isPresented: $showFilterPanel, arrowEdge: .top) {
+            filterPanel
+                .frame(width: 310)
+                .padding(16)
+                .background(Theme.surface)
         }
     }
 
-    private var hasActiveFilters: Bool {
-        onlyFav || onlyWithAI || !subjectFilter.isEmpty
-    }
-
-    private var filterPopover: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private var filterPanel: some View {
+        VStack(alignment: .leading, spacing: 15) {
             HStack {
                 Text("Фильтры")
-                    .font(Theme.serif(20, .bold))
+                    .font(Theme.serif(21, .bold))
                     .foregroundColor(Theme.text)
                 Spacer()
-                if hasActiveFilters {
+                if activeFilterCount > 0 {
                     Button("Сбросить") {
                         onlyFav = false
                         onlyWithAI = false
                         subjectFilter = ""
                     }
-                    .font(.subheadline.weight(.medium))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(Theme.accent)
                 }
             }
 
-            Button {
-                onlyFav.toggle()
-            } label: {
-                filterOption(
-                    title: "Только избранное",
-                    subtitle: "Показывать отмеченные записи",
-                    symbol: "star",
-                    isOn: onlyFav
-                )
+            Toggle(isOn: $onlyFav) {
+                Label("Только избранное", systemImage: "star")
+                    .font(.subheadline)
             }
-            .buttonStyle(.plain)
+            .tint(Theme.accent)
 
-            Button {
-                onlyWithAI.toggle()
-            } label: {
-                filterOption(
-                    title: "С разбором ИИ",
-                    subtitle: "Записи с резюме или материалами ИИ",
-                    symbol: "sparkles",
-                    isOn: onlyWithAI
-                )
+            Toggle(isOn: $onlyWithAI) {
+                Label("С разбором ИИ", systemImage: "sparkles")
+                    .font(.subheadline)
             }
-            .buttonStyle(.plain)
+            .tint(Theme.accent)
 
-            Divider()
+            Divider().overlay(Theme.line)
 
-            Text("ПРЕДМЕТ")
-                .font(.caption.weight(.bold))
-                .tracking(1)
-                .foregroundColor(Theme.muted)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ПРЕДМЕТ")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1)
+                    .foregroundColor(Theme.muted)
 
-            ScrollView {
-                VStack(spacing: 4) {
-                    subjectOption("Все предметы", selected: subjectFilter.isEmpty) {
-                        subjectFilter = ""
-                    }
-                    ForEach(r.subjects, id: \.self) { subject in
-                        subjectOption(subject, selected: subjectFilter == subject) {
-                            subjectFilter = subject
+                ScrollView {
+                    VStack(spacing: 2) {
+                        subjectFilterRow("Все предметы", value: "")
+                        ForEach(r.subjects, id: \.self) { subject in
+                            subjectFilterRow(subject, value: subject)
                         }
                     }
                 }
+                .frame(maxHeight: 190)
             }
-            .frame(maxHeight: 230)
-        }
-        .padding(18)
-        .frame(width: 300)
-        .background(Theme.surface)
-    }
 
-    private func filterOption(title: String, subtitle: String, symbol: String, isOn: Bool) -> some View {
-        HStack(spacing: 11) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(isOn ? Theme.accent : Theme.muted)
-                .frame(width: 34, height: 34)
-                .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Theme.text)
-                Text(subtitle)
+            HStack {
+                Text(activeFilterCount == 0 ? "Показаны все записи" : "Активно фильтров: \(activeFilterCount)")
                     .font(.caption)
                     .foregroundColor(Theme.muted)
+                Spacer()
+                Button("Готово") { showFilterPanel = false }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Theme.accent)
             }
-            Spacer(minLength: 4)
-            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                .foregroundColor(isOn ? Theme.accent : Theme.muted.opacity(0.55))
         }
-        .contentShape(Rectangle())
-        .padding(.vertical, 3)
     }
 
-    private func subjectOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func subjectFilterRow(_ title: String, value: String) -> some View {
+        Button {
+            subjectFilter = value
+        } label: {
             HStack {
                 Text(title)
                     .font(.subheadline)
                     .foregroundColor(Theme.text)
                 Spacer()
-                if selected {
+                if subjectFilter == value {
                     Image(systemName: "checkmark")
                         .font(.caption.weight(.bold))
                         .foregroundColor(Theme.accent)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .background(selected ? Theme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -4084,12 +4600,13 @@ struct SettingsView: View {
     @AppStorage("textSize") private var textSize = 18
     @AppStorage("compactRows") private var compactRows = false
     @AppStorage("recordSortOrder") private var recordSortOrder = 0
+    @AppStorage("booksReaderLayout") private var booksReaderLayout = 0
     @AppStorage("notifyOn") private var notifyOn = true
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("cleanDays") private var cleanDays = 0
     @AppStorage("liveOn") private var liveOn = false
     @AppStorage("backupDays") private var backupDays = 7
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var onboardingStep = 0
 
     @State private var confirmFree = false
@@ -4110,7 +4627,7 @@ struct SettingsView: View {
 
     private var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        return "Версия \(v)"
+        return v == "2.0.0" ? "Версия \(v) · Beta" : "Версия \(v)"
     }
 
     var body: some View {
@@ -4129,6 +4646,21 @@ struct SettingsView: View {
                     }
                     settingsLink("Конспекты", detail: "Apple Pencil, распознавание и оформление ИИ", icon: "book.closed") {
                         Form { notebookSection }
+                    }
+                    settingsLink("Книги и чтение", detail: "Библиотека PDF и режим отображения страниц", icon: "books.vertical") {
+                        Form {
+                            Section(header: Text("Читалка")) {
+                                Picker("Режим страниц", selection: $booksReaderLayout) {
+                                    Text("Непрерывная прокрутка").tag(0)
+                                    Text("Перелистывание страниц").tag(1)
+                                    Text("Разворот из двух страниц").tag(2)
+                                }
+                                .pickerStyle(.inline)
+                                Text("Режим перелистывания использует системную анимацию PDFKit. Разворот удобен при чтении на iPad в альбомной ориентации.")
+                                    .font(.footnote)
+                                    .foregroundColor(Theme.muted)
+                            }
+                        }
                     }
                     settingsLink("Внешний вид", detail: "Тема, акцент и список лекций", icon: "paintpalette") {
                         Form { appearanceSection }
@@ -4186,7 +4718,7 @@ struct SettingsView: View {
         ) {
             Button {
                 onboardingStep = 0
-                hasCompletedOnboarding = false
+                hasCompletedOnboardingV2 = false
                 presentation.wrappedValue.dismiss()
             } label: {
                 Label("Показать приветствие", systemImage: "sparkles")
@@ -4575,11 +5107,11 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Picker("Цвет акцента", selection: $accentColor) {
-                Text("Розовый").tag(0)
-                Text("Синий").tag(1)
-                Text("Зелёный").tag(2)
-                Text("Фиолетовый").tag(3)
-                Text("Янтарный").tag(4)
+                Text("Терракотовый").tag(0)
+                Text("Оливковый").tag(1)
+                Text("Бордовый").tag(2)
+                Text("Охра").tag(3)
+                Text("Серо-голубой").tag(4)
             }
             .pickerStyle(.menu)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
@@ -4707,7 +5239,7 @@ private struct OnboardingPage {
 }
 
 struct FirstLaunchOnboardingView: View {
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var savedStep = 0
     @State private var step = 0
     @State private var appeared = false
@@ -4871,6 +5403,6 @@ struct FirstLaunchOnboardingView: View {
 
     private func finish() {
         savedStep = 0
-        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboarding = true }
+        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboardingV2 = true }
     }
 }

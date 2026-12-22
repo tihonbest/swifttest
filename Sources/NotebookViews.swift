@@ -50,6 +50,7 @@ final class NotebookStore: ObservableObject {
     @Published var lastError: String?
 
     private let fm = FileManager.default
+    private var unreadableDrawings = Set<String>()
     private var root: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent("LectureNotebooks", isDirectory: true)
@@ -62,11 +63,23 @@ final class NotebookStore: ObservableObject {
     func reload() {
         do {
             let urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            notebooks = urls
-                .filter { $0.lastPathComponent.hasSuffix(".json") }
-                .compactMap { try? Data(contentsOf: $0) }
-                .compactMap { try? JSONDecoder().decode(Notebook.self, from: $0) }
-                .sorted { $0.updatedAt > $1.updatedAt }
+            let metadataFiles = urls.filter { $0.lastPathComponent.hasSuffix(".json") }
+            var loaded: [Notebook] = []
+            var damagedCount = 0
+
+            for url in metadataFiles {
+                do {
+                    let data = try Data(contentsOf: url)
+                    loaded.append(try JSONDecoder().decode(Notebook.self, from: data))
+                } catch {
+                    damagedCount += 1
+                }
+            }
+
+            notebooks = loaded.sorted { $0.updatedAt > $1.updatedAt }
+            if damagedCount > 0 {
+                lastError = "Не удалось прочитать \(damagedCount) файл(ов) конспектов. Повреждённые исходники оставлены на устройстве и не перезаписывались."
+            }
         } catch {
             lastError = "Не удалось открыть библиотеку конспектов."
         }
@@ -145,12 +158,30 @@ final class NotebookStore: ObservableObject {
 
     func drawing(notebookID: UUID, pageID: UUID) -> PKDrawing {
         let url = drawingURL(notebookID, pageID)
-        guard let data = try? Data(contentsOf: url),
-              let drawing = try? PKDrawing(data: data) else { return PKDrawing() }
-        return drawing
+        let key = "\(notebookID.uuidString)/\(pageID.uuidString)"
+        guard fm.fileExists(atPath: url.path) else {
+            unreadableDrawings.remove(key)
+            return PKDrawing()
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let drawing = try PKDrawing(data: data)
+            unreadableDrawings.remove(key)
+            return drawing
+        } catch {
+            unreadableDrawings.insert(key)
+            lastError = "Не удалось прочитать рукописную страницу. Исходный файл сохранён; новые штрихи не будут записаны поверх повреждённых данных."
+            return PKDrawing()
+        }
     }
 
     func save(_ drawing: PKDrawing, notebookID: UUID, pageID: UUID) {
+        let key = "\(notebookID.uuidString)/\(pageID.uuidString)"
+        guard !unreadableDrawings.contains(key) else {
+            lastError = "Сохранение заблокировано: сначала восстановите исходный файл рукописной страницы."
+            return
+        }
         do {
             // Selecting another page also updates the SwiftUI binding. Avoid treating
             // that initial load as a real edit or clearing its saved OCR text.
@@ -158,6 +189,7 @@ final class NotebookStore: ObservableObject {
 
             let data = drawing.dataRepresentation()
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
+            unreadableDrawings.remove(key)
             // A genuine drawing edit invalidates the previous OCR result.
             update(notebookID) { notebook in
                 guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
@@ -493,9 +525,19 @@ struct NotebookEditorView: View {
                                             Group {
                                                 if assistantDisplayMode == "formatted" {
                                                     ScrollView {
-                                                        NotebookMarkdownView(markdown: assistantResult)
-                                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                                            .padding(12)
+                                                        Group {
+                                                            if aiHub.isGenerating {
+                                                                Text(assistantResult)
+                                                                    .font(.system(size: 16))
+                                                                    .foregroundColor(Theme.text)
+                                                                    .textSelection(.enabled)
+                                                                    .fixedSize(horizontal: false, vertical: true)
+                                                            } else {
+                                                                NotebookMarkdownView(markdown: assistantResult)
+                                                            }
+                                                        }
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                        .padding(12)
                                                     }
                                                 } else {
                                                     TextEditor(text: $assistantResult)

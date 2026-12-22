@@ -1,4 +1,11 @@
 name: Build IPA
+
+# Keep only the newest build for a branch. Rapid beta commits should not
+# leave a long queue of obsolete IPA builds ahead of the current source.
+concurrency:
+  group: recorderapp-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
   workflow_dispatch:
@@ -91,45 +98,82 @@ jobs:
           find Resources/Fonts -type f -size -20k -delete
           ls -l Resources/Fonts
 
-      - name: Make app icon
-        continue-on-error: true
+      - name: Make warm editorial app icon
         run: |
           cat > icon.swift << 'SWIFT'
           import AppKit
+
           let size = 1024
-          let cs = CGColorSpaceCreateDeviceRGB()
-          guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
-                                    bytesPerRow: 0, space: cs,
+          let colorSpace = CGColorSpaceCreateDeviceRGB()
+          guard let ctx = CGContext(data: nil, width: size, height: size,
+                                    bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: colorSpace,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
-          let c1 = CGColor(red: 0.76, green: 0.09, blue: 0.36, alpha: 1)
-          let c2 = CGColor(red: 0.76, green: 0.09, blue: 0.36, alpha: 1)
-          let grad = CGGradient(colorsSpace: cs, colors: [c1, c2] as CFArray, locations: [0, 1])!
-          ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [])
-          let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
-          ctx.setLineCap(.round)
-          ctx.setFillColor(white)
-          ctx.addPath(CGPath(roundedRect: CGRect(x: 392, y: 430, width: 240, height: 380), cornerWidth: 120, cornerHeight: 120, transform: nil))
+
+          func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGColor {
+              CGColor(red: r, green: g, blue: b, alpha: 1)
+          }
+          let paper = color(0.969, 0.945, 0.910)
+          let ink = color(0.188, 0.157, 0.125)
+          let terracotta = color(0.725, 0.455, 0.306)
+          let muted = color(0.835, 0.765, 0.675)
+
+          // Warm paper field, deliberately full-bleed for the iOS icon mask.
+          ctx.setFillColor(paper)
+          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+
+          // Quiet inset paper frame: a subtle editorial-print detail.
+          ctx.setStrokeColor(muted)
+          ctx.setLineWidth(3)
+          ctx.addPath(CGPath(roundedRect: CGRect(x: 86, y: 86, width: 852, height: 852),
+                             cornerWidth: 188, cornerHeight: 188, transform: nil))
+          ctx.strokePath()
+
+          // Recorder capsule.
+          ctx.setFillColor(terracotta)
+          ctx.addPath(CGPath(roundedRect: CGRect(x: 432, y: 405, width: 160, height: 280),
+                             cornerWidth: 80, cornerHeight: 80, transform: nil))
           ctx.fillPath()
-          ctx.setStrokeColor(white)
-          ctx.setLineWidth(36)
-          ctx.addArc(center: CGPoint(x: 512, y: 560), radius: 190, startAngle: CGFloat.pi, endAngle: 2 * CGFloat.pi, clockwise: false)
+
+          // Microphone cradle and stem.
+          ctx.setStrokeColor(ink)
+          ctx.setLineWidth(28)
+          ctx.setLineCap(.round)
+          ctx.setLineJoin(.round)
+          ctx.addArc(center: CGPoint(x: 512, y: 520), radius: 238,
+                     startAngle: CGFloat.pi, endAngle: 2 * CGFloat.pi, clockwise: false)
           ctx.strokePath()
-          ctx.move(to: CGPoint(x: 512, y: 370))
-          ctx.addLine(to: CGPoint(x: 512, y: 285))
-          ctx.move(to: CGPoint(x: 410, y: 285))
-          ctx.addLine(to: CGPoint(x: 614, y: 285))
+          ctx.move(to: CGPoint(x: 512, y: 282))
+          ctx.addLine(to: CGPoint(x: 512, y: 215))
+          ctx.move(to: CGPoint(x: 405, y: 215))
+          ctx.addLine(to: CGPoint(x: 619, y: 215))
           ctx.strokePath()
-          guard let img = ctx.makeImage() else { exit(1) }
-          let rep = NSBitmapImageRep(cgImage: img)
-          guard let data = rep.representation(using: .png, properties: [:]) else { exit(1) }
-          try data.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+
+          // A restrained waveform sits beneath the microphone, tying recording
+          // to the editorial rhythm of the new product identity.
+          ctx.setStrokeColor(terracotta)
+          ctx.setLineWidth(18)
+          ctx.setLineCap(.round)
+          let bars: [(CGFloat, CGFloat)] = [
+              (350, 42), (404, 76), (458, 112), (512, 146),
+              (566, 112), (620, 76), (674, 42)
+          ]
+          for (x, h) in bars {
+              ctx.move(to: CGPoint(x: x, y: 128 - h / 2))
+              ctx.addLine(to: CGPoint(x: x, y: 128 + h / 2))
+          }
+          ctx.strokePath()
+
+          guard let image = ctx.makeImage() else { exit(1) }
+          let bitmap = NSBitmapImageRep(cgImage: image)
+          guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
+          try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
           SWIFT
-          swift icon.swift icon_raw.png
-          sips -s format jpeg -s formatOptions 100 icon_raw.png --out icon.jpg
+          swift icon.swift icon.png
           mkdir -p Resources/Assets.xcassets/AppIcon.appiconset
-          sips -s format png icon.jpg --out Resources/Assets.xcassets/AppIcon.appiconset/icon.png
           echo '{"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/AppIcon.appiconset/Contents.json
+          cp icon.png Resources/Assets.xcassets/AppIcon.appiconset/icon.png
 
       - name: Generate Xcode project
         run: xcodegen generate
