@@ -61,3 +61,16 @@ for width in [CGFloat(320), 599, 600, 768, 959, 960, 1194, 1366] {
     }
 }
 print("Workspace layout checks passed")
+
+// The last page cannot be removed, and deleting a linked page must not
+// leave an invalid book-to-notebook mapping.
+let nextPage = NotebookPage(title: "Следующая")
+notebook.pages.append(nextPage)
+notebook.sourcePages?["15"] = nextPage.id
+precondition(notebook.removePage(UUID()) == nil)
+precondition(notebook.removePage(pageID) == nextPage.id)
+precondition(notebook.sourcePages?["14"] == nil)
+precondition(notebook.sourcePages?["15"] == nextPage.id)
+precondition(notebook.removePage(nextPage.id) == nil)
+precondition(notebook.pages.count == 1)
+print("Notebook page management checks passed")

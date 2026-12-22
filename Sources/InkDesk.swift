@@ -149,6 +149,10 @@ private struct InkCanvas: UIViewRepresentable {
         actions.canvas = surface.canvas
         return surface
     }
+    static func dismantleUIView(_ surface: InkSurface, coordinator: ()) {
+        surface.flushDrawing()
+    }
+
     func updateUIView(_ surface: InkSurface, context: Context) {
         surface.save = save
         surface.paper = paper
@@ -165,6 +169,8 @@ private final class InkSurface: UIView, PKCanvasViewDelegate {
     private var size = CGSize.zero
     private var lastWidth: CGFloat = 0
     var save: ((PKDrawing) -> Void)?
+    private var usingTool = false
+    private var pendingDrawing = false
     var paper = "" {
         didSet {
             guard oldValue != paper else { return }
@@ -192,6 +198,8 @@ private final class InkSurface: UIView, PKCanvasViewDelegate {
         canvas.maximumZoomScale = 6
         canvas.drawing = drawing
         canvas.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(flushDrawing),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
     }
 
     override func layoutSubviews() {
@@ -215,31 +223,65 @@ private final class InkSurface: UIView, PKCanvasViewDelegate {
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { alignPaper() }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { alignPaper() }
-    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { save?(canvasView.drawing) }
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { usingTool = true }
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        usingTool = false
+        flushDrawing()
+    }
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        pendingDrawing = true
+        // Undo, redo and programmatic edits are saved immediately.
+        // PencilKit can otherwise emit many changes within a single stroke.
+        if !usingTool { flushDrawing() }
+    }
+
+    @objc func flushDrawing() {
+        guard pendingDrawing else { return }
+        pendingDrawing = false
+        save?(canvas.drawing)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
 }
 
 struct NotebookOverview: View {
-    let notebook: Notebook
+    let notebookID: UUID
     let current: UUID?
     let select: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = NotebookStore.shared
     @State private var query = ""
+    @State private var renameTarget: NotebookPage?
+    @State private var deleteTarget: NotebookPage?
+    @State private var pageTitle = ""
+    private var pages: [NotebookPage] { store.notebooks.first(where: { $0.id == notebookID })?.pages ?? [] }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 16)], spacing: 22) {
-                    ForEach(notebook.pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) ||
+                    ForEach(pages.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) ||
                         $0.recognizedText.localizedCaseInsensitiveContains(query) }) { page in
                         Button {
                             select(page.id)
                             dismiss()
                         } label: {
                             VStack {
-                                InkThumbnail(notebookID: notebook.id, page: page)
+                                InkThumbnail(notebookID: notebookID, page: page)
                                     .overlay(RoundedRectangle(cornerRadius: 5)
                                         .stroke(current == page.id ? Theme.accent : Theme.line, lineWidth: current == page.id ? 3 : 1))
                                 Text(page.title).font(.caption.weight(.medium)).lineLimit(1)
                             }
+                        }
+                        .contextMenu {
+                            Button {
+                                pageTitle = page.title
+                                renameTarget = page
+                            } label: { Label("Переименовать", systemImage: "pencil") }
+                            Button(role: .destructive) {
+                                deleteTarget = page
+                            } label: { Label("Удалить страницу", systemImage: "trash") }
+                            .disabled(pages.count <= 1)
                         }
                     }
                 }.padding()
@@ -249,6 +291,21 @@ struct NotebookOverview: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Страница или распознанный текст")
             .toolbar { Button("Готово") { dismiss() } }
+            .alert("Название страницы", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }), presenting: renameTarget) { page in
+                TextField("Название", text: $pageTitle)
+                Button("Сохранить") { store.renamePage(page.id, in: notebookID, title: pageTitle) }
+                Button("Отмена", role: .cancel) {}
+            }
+            .confirmationDialog("Удалить страницу?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible, presenting: deleteTarget) { page in
+                Button("Удалить", role: .destructive) {
+                    if let next = store.deletePage(page.id, in: notebookID), current == page.id {
+                        select(next)
+                        dismiss()
+                    }
+                }
+            } message: { page in
+                Text("Рукопись «\(page.title)» и её распознанный текст будут удалены.")
+            }
         }
     }
 }

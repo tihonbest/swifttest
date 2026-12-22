@@ -78,6 +78,15 @@ struct Notebook: Codable, Identifiable, Equatable {
     var sourceBook: UUID?
     var sourcePages: [String: UUID]?
     var pages: [NotebookPage] = [NotebookPage(title: "Страница 1")]
+
+    /// Keep a notebook usable and remove links to intentionally deleted pages.
+    /// Returns the adjacent page to select after a successful deletion.
+    mutating func removePage(_ id: UUID) -> UUID? {
+        guard pages.count > 1, let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+        pages.remove(at: index)
+        sourcePages = sourcePages?.filter { $0.value != id }
+        return pages[min(index, pages.count - 1)].id
+    }
 }
 
 struct StudyLabArtifact: Codable, Identifiable {

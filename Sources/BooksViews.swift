@@ -109,10 +109,12 @@ final class BooksLibraryStore: ObservableObject {
         }
     }
 
-    func updateProgress(_ id: UUID, page: Int) {
+    func updateProgress(_ id: UUID, page: Int, opened: Bool = false) {
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
         let previous = books[index]
-        books[index].lastPage = min(max(0, page), max(0, books[index].pageCount - 1))
+        let target = min(max(0, page), max(0, previous.pageCount - 1))
+        guard opened || previous.lastPage != target else { return }
+        books[index].lastPage = target
         books[index].lastOpenedAt = Date()
         if !save() { books[index] = previous }
     }
@@ -581,7 +583,7 @@ struct BookReaderView: View {
                 }
             }
             .onAppear {
-                store.updateProgress(book.id, page: currentPage)
+                store.updateProgress(book.id, page: currentPage, opened: true)
             }
             .sheet(isPresented: $showStudyPanel) {
                 BookStudyPanel(book: book, page: quote?.page ?? currentPage, excerpt: quote?.body) { target in
@@ -693,10 +695,7 @@ private struct PDFBookView: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.sync(annotations, in: view)
-        if let page = view.document?.page(at: currentPage),
-           view.currentPage !== page {
-            view.go(to: page)
-        }
+        context.coordinator.applyPageSelection(to: view)
     }
 
     private func configure(_ view: PDFView) {
@@ -716,9 +715,23 @@ private struct PDFBookView: UIViewRepresentable {
     final class Coordinator: NSObject {
         @Binding private var currentPage: Int
         private var observer: NSObjectProtocol?
+        private var lastBoundPage: Int
 
         init(currentPage: Binding<Int>) {
             _currentPage = currentPage
+            lastBoundPage = currentPage.wrappedValue
+        }
+
+        // PDF scrolling is authoritative until the user actually chooses a
+        // new page in the bar or navigator. Unrelated SwiftUI updates must not
+        // snap a continuously scrolling PDF back to its previous page.
+        func applyPageSelection(to view: PDFView) {
+            let target = currentPage
+            guard target != lastBoundPage else { return }
+            lastBoundPage = target
+            if let page = view.document?.page(at: target), view.currentPage !== page {
+                view.go(to: page)
+            }
         }
 
         private var marks: [UUID: [PDFAnnotation]] = [:]
@@ -755,8 +768,10 @@ private struct PDFBookView: UIViewRepresentable {
                 let index = document.index(for: page)
                 guard index >= 0, index < document.pageCount else { return }
                 DispatchQueue.main.async { [weak self, weak view] in
-                    guard view?.currentPage === page, self?.currentPage != index else { return }
-                    self?.currentPage = index
+                    guard let self, view?.currentPage === page,
+                          self.currentPage == self.lastBoundPage else { return }
+                    self.lastBoundPage = index
+                    if self.currentPage != index { self.currentPage = index }
                 }
             }
         }

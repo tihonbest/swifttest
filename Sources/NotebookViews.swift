@@ -99,16 +99,49 @@ final class NotebookStore: ObservableObject {
     func addPage(to id: UUID) -> UUID? {
         guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return nil }
         let page = NotebookPage(title: "Страница \(notebooks[index].pages.count + 1)", paperStyle: notebooks[index].paperStyle)
-        notebooks[index].pages.append(page)
-        notebooks[index].updatedAt = Date()
+        var copy = notebooks[index]
+        copy.pages.append(page)
+        copy.updatedAt = Date()
         do {
-            try persist(notebooks[index])
+            try persist(copy)
+            notebooks[index] = copy
+            notebooks.sort { $0.updatedAt > $1.updatedAt }
             return page.id
         } catch {
-            notebooks[index].pages.removeLast()
             lastError = "Не удалось добавить страницу."
             return nil
         }
+    }
+
+    func renamePage(_ pageID: UUID, in notebookID: UUID, title: String) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        update(notebookID) { notebook in
+            guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            notebook.pages[index].title = clean
+        }
+    }
+
+    func deletePage(_ pageID: UUID, in notebookID: UUID) -> UUID? {
+        guard let index = notebooks.firstIndex(where: { $0.id == notebookID }) else { return nil }
+        var copy = notebooks[index]
+        guard let next = copy.removePage(pageID) else { return nil }
+        copy.updatedAt = Date()
+        do {
+            // Commit the index first; a failed write must never remove the ink.
+            try persist(copy)
+            notebooks[index] = copy
+            notebooks.sort { $0.updatedAt > $1.updatedAt }
+        } catch {
+            lastError = "Не удалось удалить страницу. Рукопись сохранена."
+            return nil
+        }
+        let url = drawingURL(notebookID, pageID)
+        if fm.fileExists(atPath: url.path) {
+            do { try fm.removeItem(at: url) }
+            catch { lastError = "Страница удалена, но её файл не удалось очистить." }
+        }
+        return next
     }
 
     func updatePaper(_ style: String, in id: UUID, pageID: UUID? = nil) {
@@ -133,18 +166,19 @@ final class NotebookStore: ObservableObject {
 
     func delete(_ id: UUID) {
         do {
-            let drawingFolder = folder(id)
             let metadataFile = metadataURL(id)
-            if fm.fileExists(atPath: drawingFolder.path) {
-                try fm.removeItem(at: drawingFolder)
-            }
             if fm.fileExists(atPath: metadataFile.path) {
                 try fm.removeItem(at: metadataFile)
             }
             notebooks.removeAll { $0.id == id }
         } catch {
-            lastError = "Не удалось удалить конспект. Проверьте свободное место и попробуйте ещё раз."
-            reload()
+            lastError = "Не удалось удалить конспект. Все страницы сохранены."
+            return
+        }
+        let drawingFolder = folder(id)
+        if fm.fileExists(atPath: drawingFolder.path) {
+            do { try fm.removeItem(at: drawingFolder) }
+            catch { lastError = "Конспект удалён, но его файлы не удалось очистить." }
         }
     }
 
@@ -169,6 +203,7 @@ final class NotebookStore: ObservableObject {
     }
 
     func save(_ drawing: PKDrawing, notebookID: UUID, pageID: UUID) {
+        guard notebooks.contains(where: { $0.id == notebookID && $0.pages.contains(where: { $0.id == pageID }) }) else { return }
         let key = "\(notebookID.uuidString)/\(pageID.uuidString)"
         guard !unreadableDrawings.contains(key) else {
             lastError = "Сохранение заблокировано: сначала восстановите исходный файл рукописной страницы."
@@ -184,9 +219,13 @@ final class NotebookStore: ObservableObject {
             try data.write(to: drawingURL(notebookID, pageID), options: .atomic)
             unreadableDrawings.remove(key)
             // A genuine drawing edit invalidates the previous OCR result.
-            update(notebookID) { notebook in
-                guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
-                notebook.pages[index].recognizedText = ""
+            if let notebook = notebooks.first(where: { $0.id == notebookID }),
+               let page = notebook.pages.first(where: { $0.id == pageID }),
+               !page.recognizedText.isEmpty || Date().timeIntervalSince(notebook.updatedAt) >= 10 {
+                update(notebookID) { notebook in
+                    guard let index = notebook.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                    notebook.pages[index].recognizedText = ""
+                }
             }
         } catch {
             lastError = "Не удалось сохранить рукописную страницу."
@@ -607,7 +646,7 @@ struct NotebookEditorView: View {
                             Label(page?.title ?? "Страницы", systemImage: "square.grid.2x2")
                         }.lineLimit(1)
                         .sheet(isPresented: $overview) {
-                            NotebookOverview(notebook: notebook, current: selectedPageID, select: selectPage)
+                            NotebookOverview(notebookID: notebook.id, current: selectedPageID, select: selectPage)
                         }
                         Spacer()
                         Text("\(notebook.pages.firstIndex(where: { $0.id == selectedPageID }).map { $0 + 1 } ?? 1) из \(notebook.pages.count)")
