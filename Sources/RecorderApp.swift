@@ -3343,7 +3343,7 @@ struct RecorderView: View {
         .sheet(isPresented: $showNotebooks) {
             NotebookLibraryView()
         }
-        .sheet(isPresented: $showBooks) {
+        .fullScreenCover(isPresented: $showBooks) {
             BooksLibraryView()
         }
         .sheet(isPresented: $showAIChat) {
