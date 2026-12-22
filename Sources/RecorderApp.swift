@@ -814,7 +814,7 @@ final class Capture {
 
     func start() throws {
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
         try s.setActive(true)
         try q.sync { try openPart() }
         try startEngine()
@@ -4231,34 +4231,7 @@ struct DetailView: View {
                 }
 
                 // Сетка сценариев
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(AITaskPreset.allCases) { preset in
-                        let isSel = selectedPreset == preset
-                        Button {
-                            selectedPreset = preset
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: preset.icon)
-                                    .font(.caption)
-                                Text(preset.rawValue)
-                                    .font(.footnote.weight(.semibold))
-                                Spacer()
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .foregroundColor(isSel ? Theme.accent : Theme.text)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(isSel ? Theme.accentSoft : Theme.surface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(isSel ? Theme.accent : Theme.line, lineWidth: isSel ? 1.4 : 0.8)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                aiPresetGrid
 
                 TextField(
                     selectedPreset == .custom ? "Например: как работает квантовый компьютер?" : "Уточнение (необязательно)…",
@@ -4344,93 +4317,135 @@ struct DetailView: View {
 
                 // Сохранённые результаты ИИ для этой записи
                 ForEach(item.meta.aiArtifacts) { art in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Label(art.kind, systemImage: "sparkles")
-                                .font(.caption.weight(.bold))
-                                .foregroundColor(Theme.accent)
-                            Spacer()
-                            Button {
-                                UIPasteboard.general.string = art.result
-                                copiedAI = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedAI = false }
-                            } label: {
-                                Label(copiedAI ? "Скопировано" : "Копировать", systemImage: copiedAI ? "checkmark" : "doc.on.doc")
-                                    .font(.caption)
-                                    .foregroundColor(Theme.muted)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if !art.prompt.isEmpty {
-                            Text("Запрос: «\(art.prompt)»")
-                                .font(.caption)
-                                .foregroundColor(Theme.muted)
-                        }
-                        NotebookMarkdownView(markdown: art.result)
-                            .textSelection(.enabled)
-                            .foregroundColor(Theme.text)
-                        Text(art.modelName)
-                            .font(.caption2)
-                            .foregroundColor(Theme.muted)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 0.8))
-                    )
-                    .overlay(alignment: .trailing) {
-                        Image(systemName: "trash.fill")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 42, height: 42)
-                            .background(Color.red, in: Circle())
-                            .scaleEffect(swipingArtifactID == art.id ? min(1.2, 0.78 + abs(artifactSwipeOffset) / 210) : 0.78)
-                            .opacity(swipingArtifactID == art.id ? min(1, abs(artifactSwipeOffset) / 38) : 0)
-                            .padding(.trailing, 18)
-                            .offset(x: swipingArtifactID == art.id ? -artifactSwipeOffset : 0)
-                            .allowsHitTesting(false)
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
-                    .offset(x: swipingArtifactID == art.id ? artifactSwipeOffset : 0)
-                    .gesture(
-                        DragGesture(minimumDistance: 18)
-                            .onChanged { value in
-                                guard abs(value.translation.height) < abs(value.translation.width) * 0.8 else { return }
-                                if value.translation.width < 0 {
-                                    swipingArtifactID = art.id
-                                    artifactSwipeOffset = max(-150, value.translation.width)
-                                }
-                            }
-                            .onEnded { value in
-                                let shouldDelete = swipingArtifactID == art.id &&
-                                    value.translation.width < -92 &&
-                                    abs(value.translation.height) < 55
-                                if shouldDelete {
-                                    withAnimation(motion.tap) {
-                                        artifactSwipeOffset = -UIScreen.main.bounds.width
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
-                                        r.updateMeta(id) { meta in
-                                            meta.aiArtifacts.removeAll { $0.id == art.id }
-                                        }
-                                        swipingArtifactID = nil
-                                        artifactSwipeOffset = 0
-                                    }
-                                } else {
-                                    withAnimation(motion.panel) {
-                                        artifactSwipeOffset = 0
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                                        if swipingArtifactID == art.id { swipingArtifactID = nil }
-                                    }
-                                }
-                            }
-                    )
+                    artifactCard(art)
                 }
             }
         }
+    }
+
+    private var aiPresetGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            ForEach(AITaskPreset.allCases) { preset in
+                let isSel = selectedPreset == preset
+                Button {
+                    selectedPreset = preset
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: preset.icon)
+                            .font(.caption)
+                        Text(preset.rawValue)
+                            .font(.footnote.weight(.semibold))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .foregroundColor(isSel ? Theme.accent : Theme.text)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(isSel ? Theme.accentSoft : Theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(isSel ? Theme.accent : Theme.line, lineWidth: isSel ? 1.4 : 0.8)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func artifactCard(_ art: AIArtifact) -> some View {
+        let offset: CGFloat = swipingArtifactID == art.id ? artifactSwipeOffset : 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(art.kind, systemImage: "sparkles")
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(Theme.accent)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = art.result
+                    copiedAI = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedAI = false }
+                } label: {
+                    Label(copiedAI ? "Скопировано" : "Копировать", systemImage: copiedAI ? "checkmark" : "doc.on.doc")
+                        .font(.caption)
+                        .foregroundColor(Theme.muted)
+                }
+                .buttonStyle(.plain)
+            }
+            if !art.prompt.isEmpty {
+                Text("Запрос: «\(art.prompt)»")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
+            }
+            NotebookMarkdownView(markdown: art.result)
+                .textSelection(.enabled)
+                .foregroundColor(Theme.text)
+            Text(art.modelName)
+                .font(.caption2)
+                .foregroundColor(Theme.muted)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Theme.surface)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line, lineWidth: 0.8))
+        )
+        .overlay(alignment: .trailing) { deleteIndicator(offset) }
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .offset(x: offset)
+        .gesture(artifactGesture(art))
+    }
+
+    private func deleteIndicator(_ offset: CGFloat) -> some View {
+        let scale: CGFloat = min(1.2, 0.78 + abs(offset) / 210)
+        let alpha = min(1.0, Double(abs(offset)) / 38)
+        return Image(systemName: "trash.fill")
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: 42, height: 42)
+            .background(Color.red, in: Circle())
+            .scaleEffect(scale)
+            .opacity(alpha)
+            .padding(.trailing, 18)
+            .offset(x: -offset)
+            .allowsHitTesting(false)
+    }
+
+    private func artifactGesture(_ art: AIArtifact) -> some Gesture {
+        DragGesture(minimumDistance: 18)
+            .onChanged { value in
+                guard abs(value.translation.height) < abs(value.translation.width) * 0.8 else { return }
+                if value.translation.width < 0 {
+                    swipingArtifactID = art.id
+                    artifactSwipeOffset = max(-150, value.translation.width)
+                }
+            }
+            .onEnded { value in
+                let shouldDelete = swipingArtifactID == art.id &&
+                    value.translation.width < -92 &&
+                    abs(value.translation.height) < 55
+                if shouldDelete {
+                    withAnimation(motion.tap) {
+                        artifactSwipeOffset = -UIScreen.main.bounds.width
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+                        r.updateMeta(id) { meta in
+                            meta.aiArtifacts.removeAll { $0.id == art.id }
+                        }
+                        swipingArtifactID = nil
+                        artifactSwipeOffset = 0
+                    }
+                } else {
+                    withAnimation(motion.panel) {
+                        artifactSwipeOffset = 0
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        if swipingArtifactID == art.id { swipingArtifactID = nil }
+                    }
+                }
+            }
     }
 
     private func share(_ format: String) {

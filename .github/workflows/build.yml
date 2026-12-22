@@ -22,7 +22,7 @@ jobs:
           "$RUNNER_TEMP/StudyChecks"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Get whisper.cpp (v1.6.0, CPU only, without Metal)
         run: |
