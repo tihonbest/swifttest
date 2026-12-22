@@ -47,6 +47,7 @@ private enum InkMode: String, CaseIterable {
 }
 
 struct InkDesk: View {
+    @Environment(\.appMotion) private var motion
     let initial: PKDrawing
     let paper: String
     let save: (PKDrawing) -> Void
@@ -78,7 +79,7 @@ struct InkDesk: View {
                 HStack(spacing: 4) {
                     action("Отменить", "arrow.uturn.backward") { actions.canvas?.undoManager?.undo() }
                     action("Повторить", "arrow.uturn.forward") { actions.canvas?.undoManager?.redo() }
-                    action("Настройки пера", "slider.horizontal.3", options) { options.toggle() }
+                    action("Настройки пера", "slider.horizontal.3", options) { withAnimation(motion.panel) { options.toggle() } }
                     ForEach(InkMode.allCases, id: \.self) { item in
                         action(item.rawValue, item.icon, mode == item) { mode = item }
                     }
@@ -90,7 +91,8 @@ struct InkDesk: View {
                             Circle().fill(Color(uiColor: colors[i])).frame(width: 21, height: 21)
                                 .padding(4).overlay(Circle().stroke(color == i ? Theme.accent : .clear, lineWidth: 2))
                                 .frame(width: 35, height: 42)
-                        }.accessibilityLabel(["Чёрный","Синий","Бирюзовый","Зелёный","Оранжевый","Красный","Фиолетовый","Жёлтый"][i])
+                                .animation(motion.tap, value: color)
+                        }.buttonStyle(ElasticPressStyle(prominent: true)).accessibilityLabel(["Чёрный","Синий","Бирюзовый","Зелёный","Оранжевый","Красный","Фиолетовый","Жёлтый"][i])
                     }
                     action("Линейка", "ruler", ruler) { ruler.toggle() }
                     action("Вписать лист по ширине", "arrow.left.and.right") { actions.canvas?.zoomScale = actions.canvas?.minimumZoomScale ?? 1 }
@@ -113,6 +115,7 @@ struct InkDesk: View {
                         Button("К последнему штриху") { actions.smooth(smoothing) }
                     }
                 }.font(.caption).padding(10)
+                    .transition(motion.entrance(from: .top))
             }
             InkCanvas(initial: initial, paper: paper, tool: tool, finger: finger,
                       ruler: ruler, actions: actions, save: save)
@@ -126,7 +129,8 @@ struct InkDesk: View {
             Image(systemName: symbol).frame(width: 40, height: 42)
                 .foregroundColor(active ? .white : Theme.text)
                 .background(active ? Theme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-        }.accessibilityLabel(label)
+                .animation(motion.tap, value: active)
+        }.buttonStyle(ElasticPressStyle(prominent: true)).accessibilityLabel(label)
     }
 }
 

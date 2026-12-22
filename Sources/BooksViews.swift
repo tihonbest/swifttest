@@ -250,6 +250,8 @@ private enum BooksError: LocalizedError {
 // MARK: - Экран библиотеки
 
 struct BooksLibraryView: View {
+    @Environment(\.appMotion) private var motion
+    @Namespace private var shelfMotion
     @StateObject private var store = BooksLibraryStore.shared
     @Environment(\.presentationMode) private var presentation
     @State private var showImporter = false
@@ -373,7 +375,7 @@ struct BooksLibraryView: View {
                     .padding(.vertical, 11)
                     .background(Theme.accent, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ElasticPressStyle())
             .padding(.top, 5)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -388,6 +390,7 @@ struct BooksLibraryView: View {
                 shelfButton("Прочитано", value: 2)
                 shelfButton("Избранное", value: 3)
             }
+            .animation(motion.panel, value: selectedShelf)
         }
     }
 
@@ -400,11 +403,18 @@ struct BooksLibraryView: View {
                 .foregroundColor(selectedShelf == value ? .white : Theme.text)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(selectedShelf == value ? Theme.accent : Theme.surface,
-                            in: Capsule())
+                .background {
+                    ZStack {
+                        Capsule().fill(Theme.surface)
+                        if selectedShelf == value {
+                            Capsule().fill(Theme.accent)
+                                .matchedGeometryEffect(id: "selectedShelf", in: shelfMotion)
+                        }
+                    }
+                }
                 .overlay(Capsule().stroke(Theme.line, lineWidth: selectedShelf == value ? 0 : 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle())
     }
 
     private var emptyState: some View {
@@ -480,7 +490,7 @@ struct BooksLibraryView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ElasticPressStyle())
 
             Button {
                 store.toggleFavorite(book.id)
@@ -489,7 +499,7 @@ struct BooksLibraryView: View {
                     .foregroundColor(book.isFavorite ? Theme.accent : Theme.muted)
                     .padding(8)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ElasticPressStyle())
             .accessibilityLabel(book.isFavorite ? "Убрать из избранного" : "В избранное")
         }
         .padding(12)
@@ -508,6 +518,7 @@ struct BooksLibraryView: View {
 // MARK: - Читалка PDF
 
 struct BookReaderView: View {
+    @Environment(\.appMotion) private var motion
     let book: LibraryBook
     @StateObject private var store = BooksLibraryStore.shared
     @Environment(\.presentationMode) private var presentation
@@ -550,17 +561,19 @@ struct BookReaderView: View {
                             .clipped()
                         if writing {
                             BookMargin(book: book, index: currentPage).id(currentPage)
+                                .transition(motion.entrance(from: wide ? .trailing : .bottom))
                         }
                     }
                 }
-                if !focus { readerBar }
+                if !focus { readerBar.transition(motion.entrance()) }
             }
             .background(Theme.bg)
             .overlay(alignment: .bottomTrailing) {
                 if focus {
-                    Button { focus = false } label: {
+                    Button { withAnimation(motion.panel) { focus = false } } label: {
                         Image(systemName: "arrow.down.right.and.arrow.up.left").padding(14).background(.regularMaterial, in: Circle())
-                    }.padding().accessibilityLabel("Вернуть панели")
+                    }.buttonStyle(ElasticPressStyle(prominent: true)).padding().accessibilityLabel("Вернуть панели")
+                        .transition(motion.entrance())
                 }
             }
             .toolbar(focus ? .hidden : .visible, for: .navigationBar)
@@ -621,7 +634,7 @@ struct BookReaderView: View {
     private var readerBar: some View {
         HStack(spacing: 12) {
             Menu {
-                Button { writing = false; focus = true } label: {
+                Button { withAnimation(motion.panel) { writing = false; focus = true } } label: {
                     Label("Только книга", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Picker("Страницы", selection: $readerLayout) {
@@ -670,9 +683,9 @@ struct BookReaderView: View {
                 else { selection.view?.clearSelection() }
             } label: { Image(systemName: "highlighter") }
             .accessibilityLabel("Выделить и сохранить цитату")
-            Button { writing.toggle() } label: {
+            Button { withAnimation(motion.panel) { writing.toggle() } } label: {
                 Image(systemName: writing ? "pencil.circle.fill" : "pencil.circle").font(.title2)
-            }.accessibilityLabel(writing ? "Скрыть конспект" : "Писать рядом с книгой")
+            }.buttonStyle(ElasticPressStyle(prominent: true)).accessibilityLabel(writing ? "Скрыть конспект" : "Писать рядом с книгой")
         }
         .foregroundColor(Theme.accent)
         .padding(.horizontal, 20)

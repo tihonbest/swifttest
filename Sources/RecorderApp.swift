@@ -6,15 +6,6 @@ import UserNotifications
 import LocalAuthentication
 import WhisperBridge
 
-private struct SoftPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
-    }
-}
-
 private struct CompatibleScrollContentBackground: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -54,6 +45,9 @@ struct RecorderApp: App {
 
 struct RootView: View {
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("motionProfile") private var motionProfile = "spring"
+    private var motion: MotionProfile { reduceMotion ? .off : MotionProfile(rawValue: motionProfile) ?? .spring }
     @State private var locked = UserDefaults.standard.bool(forKey: "lock")
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
@@ -94,9 +88,10 @@ struct RootView: View {
                 LockView(unlock: unlock)
             }
         }
+        .environment(\.appMotion, motion)
         .preferredColorScheme(scheme)
         .tint(selectedAccent)
-        .animation(.easeInOut(duration: 0.22), value: accentColor)
+        .animation(motion.panel, value: accentColor)
         .onAppear { if locked { unlock() } }
         .onChange(of: phase) { p in
             if p == .background && UserDefaults.standard.bool(forKey: "lock") { locked = true }
@@ -2898,6 +2893,7 @@ private struct WelcomeShortcutCard: View {
 }
 
 private struct WelcomeWorkspaceView: View {
+    @Environment(\.appMotion) private var motion
     let onOpenNotebooks: () -> Void
     let records: [Rec]
     let phrase: String
@@ -3008,7 +3004,7 @@ private struct WelcomeWorkspaceView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, settled ? 8 : 42)
-                    .animation(.spring(response: 0.75, dampingFraction: 0.86), value: settled)
+                    .animation(motion.arrival, value: settled)
 
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .firstTextBaseline) {
@@ -3108,12 +3104,12 @@ private struct WelcomeWorkspaceView: View {
                             .padding(15)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(motion.entrance())
                         }
                     }
                     .opacity(settled ? 1 : 0)
                     .offset(y: settled ? 0 : 18)
-                    .animation(.easeOut(duration: 0.55), value: settled)
+                    .animation(motion.arrival, value: settled)
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Продолжить")
@@ -3122,15 +3118,15 @@ private struct WelcomeWorkspaceView: View {
                         NavigationLink(destination: AIChatListView()) {
                             WelcomeShortcutCard(symbol: "sparkles", title: "Обсудить с ИИ", subtitle: "Задавай вопросы и разбирай сложные темы")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ElasticPressStyle())
                         Button(action: onOpenNotebooks) {
                             WelcomeShortcutCard(symbol: "book.closed", title: "Открыть конспекты", subtitle: "Пиши от руки и собирай учебные материалы")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ElasticPressStyle())
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .opacity(settled ? 1 : 0)
-                    .animation(.easeOut(duration: 0.55).delay(0.08), value: settled)
+                    .animation(motion.arrival?.delay(0.06), value: settled)
 
                     Text("Выбери запись слева или продолжи работу с материалами.")
                         .font(.footnote)
@@ -3148,7 +3144,7 @@ private struct WelcomeWorkspaceView: View {
             now = Date()
             greetingVariant = UserDefaults.standard.integer(forKey: "welcomeGreetingVariant")
             UserDefaults.standard.set(greetingVariant + 1, forKey: "welcomeGreetingVariant")
-            withAnimation(.spring(response: 0.8, dampingFraction: 0.86).delay(0.65)) {
+            withAnimation(motion.arrival?.delay(0.25)) {
                 settled = true
             }
         }
@@ -3188,6 +3184,7 @@ private struct WelcomeWorkspaceView: View {
 // MARK: - Главный экран
 
 struct RecorderView: View {
+    @Environment(\.appMotion) private var motion
     @StateObject private var r = Recorder()
     @ObservedObject private var aiHub = LocalAIHub.shared
     @ObservedObject private var llmStore = LLMModelStore.shared
@@ -3299,7 +3296,7 @@ struct RecorderView: View {
                                 bottom: compactRows ? 2 : 7,
                                 trailing: 16
                             ))
-                            .animation(.easeInOut(duration: 0.18), value: compactRows)
+                            .animation(motion.panel, value: compactRows)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
                                     r.updateMeta(item.id) { $0.favorite.toggle() }
@@ -3440,7 +3437,7 @@ struct RecorderView: View {
                 case .chats:
                     NavigationStack { AIChatListView() }
                 case .day:
-                    List { Button("Обзор дня") { columns = .detailOnly } }
+                    List { Button("Обзор дня") { withAnimation(motion.panel) { columns = .detailOnly } } }
                 case .study:
                     List {
                         Button("Учебные материалы") { studyLabSelected = false }
@@ -3478,7 +3475,7 @@ struct RecorderView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        columns = columns == .detailOnly ? .all : .detailOnly
+                        withAnimation(motion.panel) { columns = columns == .detailOnly ? .all : .detailOnly }
                     } label: {
                         Image(systemName: columns == .detailOnly ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
                     }
@@ -3585,7 +3582,7 @@ struct RecorderView: View {
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(SoftPressStyle())
+            .buttonStyle(ElasticPressStyle(prominent: true))
             .disabled(r.busy || r.finishing)
             .opacity(r.busy || r.finishing ? 0.4 : 1)
             bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: false) {
@@ -3620,7 +3617,7 @@ struct RecorderView: View {
             .frame(height: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle())
         .accessibilityLabel(title)
     }
 
@@ -3715,7 +3712,7 @@ struct RecorderView: View {
 
     private func subjectFilterRow(_ title: String, value: String) -> some View {
         Button {
-            subjectFilter = value
+            withAnimation(motion.tap) { subjectFilter = value }
         } label: {
             HStack {
                 Text(title)
@@ -3731,7 +3728,7 @@ struct RecorderView: View {
             .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle())
     }
 
     private var statusRow: some View {
@@ -3794,7 +3791,8 @@ struct RecorderView: View {
 // MARK: - Экран записи (на весь экран)
 
 private struct RecordingPulseIndicator: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appMotion) private var motion
+    private var reduceMotion: Bool { motion == .off }
     @State private var breathing = false
 
     var body: some View {
@@ -3821,6 +3819,7 @@ private struct RecordingPulseIndicator: View {
 }
 
 struct RecordingView: View {
+    @Environment(\.appMotion) private var motion
     @ObservedObject var r: Recorder
 
     var body: some View {
@@ -3839,7 +3838,7 @@ struct RecordingView: View {
                     .font(.system(size: 68, weight: .light).monospacedDigit())
                     .foregroundColor(Theme.text)
                     .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.18), value: r.elapsed)
+                    .animation(motion == .off ? nil : .easeOut(duration: 0.18), value: r.elapsed)
                 waveform
                     .padding(.horizontal, 24)
                 if r.battery >= 0 {
@@ -3885,7 +3884,7 @@ struct RecordingView: View {
                             )
                         )
                         .frame(width: 4, height: max(4, 76 * pair.element))
-                        .animation(.easeOut(duration: 0.12), value: pair.element)
+                        .animation(motion == .off ? nil : .easeOut(duration: 0.12), value: pair.element)
                 }
             }
             .frame(height: 80)
@@ -3900,7 +3899,7 @@ struct RecordingView: View {
                 .tracking(1.8)
                 .foregroundColor(Theme.muted)
                 .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.2), value: r.level > 0.035)
+                .animation(motion == .off ? nil : .easeInOut(duration: 0.2), value: r.level > 0.035)
         }
         .frame(height: 104)
     }
@@ -3919,7 +3918,7 @@ struct RecordingView: View {
                     .foregroundColor(Theme.muted)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle(prominent: true))
     }
 
     private var stopButton: some View {
@@ -3936,7 +3935,7 @@ struct RecordingView: View {
                     .frame(width: 28, height: 28)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle(prominent: true))
     }
 }
 
@@ -3944,6 +3943,7 @@ struct RecordingView: View {
 // MARK: - Экран записи (чтение + ИИ-студия)
 
 struct DetailView: View {
+    @Environment(\.appMotion) private var motion
     @ObservedObject var r: Recorder
     @ObservedObject private var aiHub = LocalAIHub.shared
     let id: String
@@ -3953,6 +3953,7 @@ struct DetailView: View {
     @State private var customQuestion = ""
     @State private var copiedAI = false
     @State private var isPlayerExpanded = false
+    @GestureState private var playerDrag: CGFloat = 0
     @State private var swipingArtifactID: String? = nil
     @State private var artifactSwipeOffset: CGFloat = 0
     @AppStorage("showAISummary") private var showAISummary = true
@@ -4179,7 +4180,7 @@ struct DetailView: View {
                         activeTab = 1
                     }
                     Button("Скрыть") {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(motion.panel) {
                             showAISummary = false
                         }
                     }
@@ -4407,7 +4408,7 @@ struct DetailView: View {
                                     value.translation.width < -92 &&
                                     abs(value.translation.height) < 55
                                 if shouldDelete {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    withAnimation(motion.tap) {
                                         artifactSwipeOffset = -UIScreen.main.bounds.width
                                     }
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
@@ -4418,7 +4419,7 @@ struct DetailView: View {
                                         artifactSwipeOffset = 0
                                     }
                                 } else {
-                                    withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.78)) {
+                                    withAnimation(motion.panel) {
                                         artifactSwipeOffset = 0
                                     }
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
@@ -4561,7 +4562,8 @@ struct DetailView: View {
         let position = active ? r.playPos : 0
         let speedText = r.speed == 1 ? "1×" : (r.speed == 1.5 ? "1.5×" : "2×")
 
-        return Group {
+        return VStack(spacing: 0) {
+            playerDragHandle
             if isPlayerExpanded {
                 VStack(spacing: 12) {
                     HStack {
@@ -4574,7 +4576,7 @@ struct DetailView: View {
                             .foregroundColor(Theme.muted)
                             .lineLimit(1)
                         Button {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            withAnimation(motion.panel) {
                                 isPlayerExpanded = false
                             }
                         } label: {
@@ -4584,7 +4586,7 @@ struct DetailView: View {
                                 .frame(width: 34, height: 30)
                                 .background(Theme.accentSoft, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ElasticPressStyle())
                         .accessibilityLabel("Свернуть плеер")
                     }
 
@@ -4633,13 +4635,13 @@ struct DetailView: View {
                         }.frame(maxWidth: .infinity)
                     }
                     .foregroundColor(Theme.text)
-                    .buttonStyle(.plain)
+                    .buttonStyle(ElasticPressStyle())
                 }
                 .padding(15)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 14, y: 5)
-                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .opacity), removal: .move(edge: .bottom).combined(with: .opacity)))
+                .transition(motion.entrance())
             } else {
                 HStack(spacing: 12) {
                     Button { r.playPause(id) } label: {
@@ -4649,7 +4651,7 @@ struct DetailView: View {
                             .frame(width: 42, height: 42)
                             .background(Circle().fill(Theme.accent))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ElasticPressStyle(prominent: true))
                     .accessibilityLabel(isPlaying ? "Пауза" : "Воспроизвести")
 
                     VStack(alignment: .leading, spacing: 5) {
@@ -4671,7 +4673,7 @@ struct DetailView: View {
                     }
 
                     Button {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(motion.panel) {
                             isPlayerExpanded = true
                         }
                     } label: {
@@ -4681,7 +4683,7 @@ struct DetailView: View {
                             .frame(width: 34, height: 34)
                             .background(Theme.accentSoft, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ElasticPressStyle(prominent: true))
                     .accessibilityLabel("Развернуть плеер")
                 }
                 .padding(.horizontal, 13)
@@ -4689,12 +4691,41 @@ struct DetailView: View {
                 .background(Theme.surface.opacity(0.98), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line.opacity(0.8), lineWidth: 1))
                 .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(motion.entrance())
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .animation(.interactiveSpring(response: 0.42, dampingFraction: 0.84), value: isPlayerExpanded)
+        .offset(y: motion == .spring ? playerDrag : 0)
+        .animation(motion.panel, value: playerDrag == 0)
+        .animation(motion.panel, value: isPlayerExpanded)
+    }
+
+    /// The drag target is separate from the scrubber and playback buttons.
+    /// A fast flick uses predicted end translation; short pulls snap back.
+    private var playerDragHandle: some View {
+        Capsule()
+            .fill(Theme.muted.opacity(0.5))
+            .frame(width: 34, height: 4)
+            .frame(width: 100, height: 23)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .updating($playerDrag) { value, state, transaction in
+                        transaction.animation = nil
+                        let distance = value.translation.height
+                        state = distance / (1 + abs(distance) / 42)
+                    }
+                    .onEnded { value in
+                        let projected = value.predictedEndTranslation.height
+                        let actual = value.translation.height
+                        withAnimation(motion.panel) {
+                            if projected < -65 || actual < -40 { isPlayerExpanded = true }
+                            else if projected > 65 || actual > 40 { isPlayerExpanded = false }
+                        }
+                    }
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -4758,6 +4789,7 @@ struct RenameSheet: View {
 
 struct SettingsView: View {
     @ObservedObject var r: Recorder
+    @AppStorage("motionProfile") private var motionProfile = "spring"
     @ObservedObject private var store = ModelStore.shared
     @ObservedObject private var llmStore = LLMModelStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
@@ -5306,6 +5338,15 @@ struct SettingsView: View {
                 Text("Серо-голубой").tag(4)
             }
             .pickerStyle(.menu)
+            Picker("Анимации", selection: $motionProfile) {
+                Text("Пружинные").tag("spring")
+                Text("Спокойные").tag("calm")
+                Text("Без эффектов").tag("off")
+            }
+            .pickerStyle(.menu)
+            Text("Системное «Уменьшение движения» всегда отключает пользовательские эффекты.")
+                .font(.caption)
+                .foregroundColor(Theme.muted)
             Stepper("Размер текста: \(textSize)", value: $textSize, in: 14...26)
             Toggle("Компактный список записей", isOn: $compactRows)
             Picker("Сортировка записей", selection: $recordSortOrder) {
@@ -5431,6 +5472,7 @@ private struct OnboardingPage {
 }
 
 struct FirstLaunchOnboardingView: View {
+    @Environment(\.appMotion) private var motion
     @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var savedStep = 0
     @State private var step = 0
@@ -5503,7 +5545,7 @@ struct FirstLaunchOnboardingView: View {
                                 .opacity(appeared ? 1 : 0.5)
                         }
                         .frame(height: min(proxy.size.width * 0.64, 292))
-                        .animation(.spring(response: 0.55, dampingFraction: 0.72), value: step)
+                        .animation(motion.arrival, value: step)
                         .padding(.bottom, 30)
 
                         Text(current.eyebrow)
@@ -5542,8 +5584,8 @@ struct FirstLaunchOnboardingView: View {
                         .padding(.horizontal, 30)
                     }
                     .id(step)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
-                    .animation(.easeInOut(duration: 0.28), value: step)
+                    .transition(.asymmetric(insertion: motion.entrance(from: .trailing), removal: motion.entrance(from: .leading)))
+                    .animation(motion.panel, value: step)
 
                     Spacer(minLength: 18)
 
@@ -5553,7 +5595,7 @@ struct FirstLaunchOnboardingView: View {
                                 Capsule()
                                     .fill(index == step ? Theme.accent : Color.secondary.opacity(0.22))
                                     .frame(width: index == step ? 25 : 7, height: 7)
-                                    .animation(.spring(response: 0.35), value: step)
+                                    .animation(motion.tap, value: step)
                             }
                         }
 
@@ -5569,7 +5611,7 @@ struct FirstLaunchOnboardingView: View {
                             .background(Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .shadow(color: Theme.accent.opacity(0.25), radius: 16, y: 7)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ElasticPressStyle(prominent: true))
                         .padding(.horizontal, 24)
                     }
                     .padding(.bottom, max(proxy.safeAreaInsets.bottom == 0 ? 22 : 14, 14))
@@ -5579,7 +5621,7 @@ struct FirstLaunchOnboardingView: View {
             }
             .onAppear {
                 step = min(max(savedStep, 0), pages.count - 1)
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.08)) { appeared = true }
+                withAnimation(motion.arrival?.delay(0.08)) { appeared = true }
             }
             .onChange(of: step) { newValue in savedStep = newValue }
         }
@@ -5587,7 +5629,7 @@ struct FirstLaunchOnboardingView: View {
 
     private func advance() {
         if step < pages.count - 1 {
-            withAnimation { step += 1 }
+            withAnimation(motion.panel) { step += 1 }
         } else {
             finish()
         }
@@ -5595,7 +5637,7 @@ struct FirstLaunchOnboardingView: View {
 
     private func finish() {
         savedStep = 0
-        withAnimation(.easeOut(duration: 0.25)) { hasCompletedOnboardingV2 = true }
+        withAnimation(motion.panel) { hasCompletedOnboardingV2 = true }
     }
 }
 

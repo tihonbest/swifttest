@@ -101,6 +101,7 @@ private final class StudyReviewProgressStore: ObservableObject {
 }
 
 private struct StudyReviewSessionView: View {
+    @Environment(\.appMotion) private var motion
     let artifact: StudyLabArtifact
 
     @Environment(\.dismiss) private var dismiss
@@ -131,9 +132,10 @@ private struct StudyReviewSessionView: View {
                             flashcard(card)
                             if isAnswerVisible {
                                 ratingControls(for: card)
+                                    .transition(motion.entrance())
                             } else {
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                    withAnimation(motion.panel) {
                                         isAnswerVisible = true
                                     }
                                 } label: {
@@ -144,7 +146,7 @@ private struct StudyReviewSessionView: View {
                                         .padding(15)
                                         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(ElasticPressStyle())
                             }
                         }
                     }
@@ -201,6 +203,8 @@ private struct StudyReviewSessionView: View {
                 .foregroundColor(Theme.text)
                 .frame(maxWidth: .infinity, minHeight: 210, alignment: .leading)
                 .textSelection(.enabled)
+                .id("\(currentIndex)-\(isAnswerVisible)")
+                .transition(motion.entrance(from: .trailing))
             if !isAnswerVisible {
                 Text("Попробуй ответить самостоятельно, прежде чем открывать ответ.")
                     .font(.caption)
@@ -229,11 +233,13 @@ private struct StudyReviewSessionView: View {
                               rating: StudyReviewRating, card: StudyReviewCard) -> some View {
         Button {
             progress.review(card.progressKey(for: artifact), rating: rating)
-            if currentIndex + 1 < sessionCards.count {
-                currentIndex += 1
-                isAnswerVisible = false
-            } else {
-                didFinish = true
+            withAnimation(motion.panel) {
+                if currentIndex + 1 < sessionCards.count {
+                    currentIndex += 1
+                    isAnswerVisible = false
+                } else {
+                    didFinish = true
+                }
             }
         } label: {
             HStack {
@@ -250,7 +256,7 @@ private struct StudyReviewSessionView: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(color.opacity(0.45), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ElasticPressStyle())
     }
 
     private func nextInterval(for card: StudyReviewCard, rating: StudyReviewRating) -> String {

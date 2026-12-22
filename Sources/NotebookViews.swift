@@ -224,16 +224,6 @@ final class NotebookStore: ObservableObject {
     }
 }
 
-// Subtle tactile feedback for tappable notebook surfaces.
-private struct NotebookPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.975 : 1)
-            .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
-    }
-}
-
 // MARK: - Библиотека конспектов (только iPad)
 
 struct NotebookLibraryView: View {
@@ -286,7 +276,7 @@ struct NotebookLibraryView: View {
                                 Button { openedNotebook = notebook.id } label: {
                                     NotebookCard(notebook: notebook)
                                 }
-                                .buttonStyle(NotebookPressStyle())
+                                .buttonStyle(ElasticPressStyle())
                                 .contextMenu {
                                     Button {
                                         newTitle = notebook.title
@@ -410,6 +400,7 @@ private struct NotebookCard: View {
 // MARK: - Редактор Apple Pencil
 
 struct NotebookEditorView: View {
+    @Environment(\.appMotion) private var motion
     let notebookID: UUID
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
@@ -599,6 +590,7 @@ struct NotebookEditorView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
+                    .transition(motion.entrance(from: .top))
 
                     HStack {
                         Button { overview = true } label: {
@@ -620,6 +612,7 @@ struct NotebookEditorView: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(Theme.surface)
+                    .transition(motion.entrance(from: .top))
 
                     }
                     if let id = selectedPageID {
@@ -647,7 +640,7 @@ struct NotebookEditorView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { focus.toggle() } label: {
+                    Button { withAnimation(motion.panel) { focus.toggle() } } label: {
                         Image(systemName: focus ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     }.accessibilityLabel(focus ? "Вернуть панели" : "Увеличить рабочую область")
                 }

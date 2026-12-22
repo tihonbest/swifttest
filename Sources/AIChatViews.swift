@@ -285,6 +285,7 @@ struct AIChatListView: View {
 // MARK: - Conversation
 
 private struct AIChatConversationView: View {
+    @Environment(\.appMotion) private var motion
     let chatID: UUID
 
     @ObservedObject private var store = AIChatStore.shared
@@ -354,7 +355,7 @@ private struct AIChatConversationView: View {
                     .padding(16)
                 }
                 .onChange(of: chat?.messages.count ?? 0) { _ in
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(motion.panel) {
                         if let last = chat?.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }
@@ -448,7 +449,7 @@ private struct AIChatConversationView: View {
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
                     .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.line, lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ElasticPressStyle())
             }
         }
         .frame(maxWidth: 620, alignment: .leading)
@@ -555,6 +556,7 @@ private struct AIChatConversationView: View {
                 }
                 .padding(9)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
+                .transition(motion.entrance())
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -632,6 +634,7 @@ private struct AIChatConversationView: View {
                         .frame(width: 44, height: 44)
                         .background(Theme.accent, in: Circle())
                 }
+                .buttonStyle(ElasticPressStyle(prominent: true))
                 .disabled(!aiHub.isGenerating && (isPreparingImage || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedImage == nil)))
                 .accessibilityLabel(aiHub.isGenerating ? "Остановить ответ" : "Отправить")
             }
@@ -639,6 +642,7 @@ private struct AIChatConversationView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Theme.bg)
+        .animation(motion.panel, value: selectedImage != nil)
     }
 
     private func send() {
