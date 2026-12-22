@@ -789,7 +789,7 @@ final class Capture {
     private var parts: [URL] = []
     private var pending: [Float] = []
     private var pendingStart = 0
-    private var silentRun = 0
+    private static let liveChunkFrames = 15 * 16000
 
     var onLevel: ((Float, Double) -> Void)?
     var onChunk: (([Float], Double) -> Void)?
@@ -891,11 +891,8 @@ final class Capture {
 
         if live {
             pending.append(contentsOf: UnsafeBufferPointer(start: ch, count: n))
-            if rms < 0.012 { silentRun += n } else { silentRun = 0 }
-            let secs = pending.count / 16000
-            // режем по паузе в речи, но не реже чем раз в 25 секунд
-            if (secs >= 8 && silentRun >= 9600) || secs >= 25 {
-                emitPending()
+            if pending.count >= Self.liveChunkFrames {
+                emitPending(frameCount: Self.liveChunkFrames)
             }
         }
 
@@ -916,13 +913,13 @@ final class Capture {
         }
     }
 
-    private func emitPending() {
+    private func emitPending(frameCount: Int? = nil) {
         guard !pending.isEmpty else { return }
-        let samples = pending
+        let count = min(frameCount ?? pending.count, pending.count)
+        let samples = Array(pending.prefix(count))
         let start = Double(pendingStart) / 16000.0
-        pendingStart += pending.count
-        pending.removeAll(keepingCapacity: true)
-        silentRun = 0
+        pendingStart += count
+        pending.removeFirst(count)
         onChunk?(samples, start)
     }
 
@@ -1039,6 +1036,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // расшифровка на лету
     private let liveQueue = DispatchQueue(label: "live.transcribe", qos: .userInitiated)
     private var liveActive = false
+    private var liveStopFlag = StopFlag()
     private var liveAbandoned = false
     private var liveSegs: [Seg] = []
     private var liveBacklog = 0
@@ -1269,6 +1267,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         capture = cap
         sessionID = id
         liveActive = live
+        liveStopFlag = StopFlag()
         liveAbandoned = false
         liveSegs = []
         liveBacklog = 0
@@ -1356,7 +1355,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         finishing = true
         status = "Сохранение записи…"
         let marks = markList
-        let usedLive = liveActive
+        let usedLive = liveActive || liveAbandoned
         let dest = Store.wav(id)
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1410,12 +1409,12 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // ждём, пока закончатся все куски, которые ещё расшифровываются на лету
         liveQueue.async {
             DispatchQueue.main.async {
-                self.settle(id, useLive: live && !self.liveAbandoned, partsCount: partsCount)
+                self.settle(id, useLive: live && !self.liveAbandoned, retry: self.liveAbandoned, partsCount: partsCount)
             }
         }
     }
 
-    private func settle(_ id: String, useLive: Bool, partsCount: Int) {
+    private func settle(_ id: String, useLive: Bool, retry: Bool, partsCount: Int) {
         if useLive {
             let segs = liveSegs.sorted { $0.t < $1.t }
             var m = Store.loadMeta(id)
@@ -1442,7 +1441,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if backupDays == 0 && partsCount > 1 {
                 try? FileManager.default.removeItem(at: Store.backupDir(id))
             }
-            if autoTranscribe { enqueueOnly(id) }
+            if autoTranscribe || retry { enqueueOnly(id) }
             reload()
             if queue.isEmpty {
                 status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
@@ -1458,33 +1457,38 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func enqueueLive(_ samples: [Float], _ start: Double) {
         guard isRecording || finishing, liveActive, !liveAbandoned else { return }
 
+        let thermal = ProcessInfo.processInfo.thermalState
+        if thermal == .serious || thermal == .critical || ProcessInfo.processInfo.isLowPowerModeEnabled {
+            abandonLive("Высокая нагрузка. Расшифровка продолжится после записи.")
+            return
+        }
+
         // тишину не расшифровываем: модель начинает выдумывать слова
         var sum: Float = 0
         for v in samples { sum += v * v }
         let rms = sqrt(sum / Float(max(1, samples.count)))
         if rms < 0.004 { return }
 
+        guard liveBacklog < 4 else {
+            abandonLive("Очередь заполнена. Расшифровка продолжится после записи.")
+            return
+        }
+        let modelID = effectiveModel
+        guard let path = ModelStore.shared.path(for: modelID) else {
+            abandonLive("Модель недоступна. Запись будет сохранена для расшифровки.")
+            return
+        }
         liveBacklog += 1
-        if liveBacklog > 4 {
-            // телефон не успевает: останавливаем расшифровку на лету, дорасшифруем после записи
-            liveAbandoned = true
-            liveActive = false
-            liveNote = "Не успеваю за речью: расшифрую после записи"
-            liveBacklog -= 1
-            return
-        }
-
-        guard let path = ModelStore.shared.path(for: effectiveModel) else {
-            liveBacklog -= 1
-            return
-        }
+        let flag = liveStopFlag
         let lang = language
         let th = max(1, threads - 1)
         let audioSeconds = Double(samples.count) / 16000.0
 
         liveQueue.async {
-            if !self.liveActive {
-                DispatchQueue.main.async { self.liveBacklog -= 1 }
+            if flag.value {
+                DispatchQueue.main.async {
+                    if self.liveStopFlag === flag { self.liveBacklog -= 1 }
+                }
                 return
             }
             let t0 = Date()
@@ -1492,15 +1496,31 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             do {
                 try self.engine.load(path: path)
                 segs = self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
-            } catch {}
+            } catch {
+                DispatchQueue.main.async {
+                    guard self.liveStopFlag === flag else { return }
+                    self.liveBacklog -= 1
+                    self.abandonLive("Не удалось обработать фрагмент. Расшифровка продолжится после записи.")
+                }
+                return
+            }
             let spent = Date().timeIntervalSince(t0)
             DispatchQueue.main.async {
+                guard self.liveStopFlag === flag else { return }
                 self.liveBacklog -= 1
+                guard !flag.value else { return }
                 self.liveSegs.append(contentsOf: segs)
                 self.updateLiveText()
-                self.recordSpeed(spent / max(0.1, audioSeconds))
+                self.recordSpeed(spent / max(0.1, audioSeconds), modelID: modelID)
             }
         }
+    }
+
+    private func abandonLive(_ message: String) {
+        liveAbandoned = true
+        liveActive = false
+        liveStopFlag.set(true)
+        liveNote = message
     }
 
     private func updateLiveText() {
@@ -1508,8 +1528,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         liveText = last.joined(separator: " ")
     }
 
-    private func recordSpeed(_ rtf: Double) {
-        let key = "rtfLive_\(effectiveModel)"
+    private func recordSpeed(_ rtf: Double, modelID: String) {
+        let key = "rtfLive_\(modelID)"
         let old = ud.double(forKey: key)
         ud.set(old == 0 ? rtf : old * 0.6 + rtf * 0.4, forKey: key)
     }
