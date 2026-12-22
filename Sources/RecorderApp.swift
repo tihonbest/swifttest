@@ -1344,7 +1344,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if parts.isEmpty {
             try? FileManager.default.removeItem(at: dir)
             liveActive = false
-            status = captureStorageFailure.map { "Запись не сохранена: \\($0)" } ?? "Запись пустая"
+            status = captureStorageFailure.map { _ in "Запись не сохранена: \\($0)" } ?? "Запись пустая"
             captureStorageFailure = nil
             return
         }
@@ -1393,7 +1393,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             finishing = false
             liveActive = false
             let mergeMessage = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
-            status = captureStorageFailure.map { "\\(mergeMessage). Ошибка записи: \\($0)" } ?? mergeMessage
+            status = captureStorageFailure.map { _ in "\\(mergeMessage). Ошибка записи: \\($0)" } ?? mergeMessage
             captureStorageFailure = nil
             return
         }
@@ -1426,7 +1426,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 try? FileManager.default.removeItem(at: Store.backupDir(id))
             }
             reload()
-            status = captureStorageFailure.map { "Запись сохранена частично: \\($0)" } ?? "Готово"
+            status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Готово"
             captureStorageFailure = nil
             notifyDone(id)
             pump()
@@ -1440,7 +1440,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if autoTranscribe { enqueueOnly(id) }
             reload()
             if queue.isEmpty {
-                status = captureStorageFailure.map { "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
+                status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
                 captureStorageFailure = nil
             } else {
                 pump()
