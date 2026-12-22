@@ -46,6 +46,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSSpeechRecognitionUsageDescription: Расшифровка речи с помощью локального Apple Speech
         NSMicrophoneUsageDescription: Запись речи для расшифровки
         NSCameraUsageDescription: Камера используется для фотографирования заданий в чате с локальным ИИ
         NSFaceIDUsageDescription: Защита записей от посторонних

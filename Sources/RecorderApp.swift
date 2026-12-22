@@ -5,6 +5,7 @@ import UIKit
 import UserNotifications
 import LocalAuthentication
 import WhisperBridge
+import Speech
 
 private struct CompatibleScrollContentBackground: ViewModifier {
     @ViewBuilder
@@ -1037,6 +1038,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private let liveQueue = DispatchQueue(label: "live.transcribe", qos: .userInitiated)
     private var liveActive = false
     private var liveStopFlag = StopFlag()
+    private var liveSpeechBackend: SpeechBackend = .whisper
     private var liveAbandoned = false
     private var liveSegs: [Seg] = []
     private var liveBacklog = 0
@@ -1238,6 +1240,13 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // Расшифровка на лету включается только если телефон успевает за речью
         var live = liveEnabled
         if live {
+            do { liveSpeechBackend = try SpeechBackend.selected().resolve(language: language) }
+            catch {
+                live = false
+                liveNote = error.localizedDescription
+            }
+        }
+        if live && liveSpeechBackend == .whisper {
             let known = ud.double(forKey: "rtfLive_\(effectiveModel)")
             if known > 0.85 {
                 live = false
@@ -1275,7 +1284,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         status = live ? "Идёт запись и расшифровка…" : "Идёт запись…"
         tap(.heavy)
 
-        if live {
+        if live && liveSpeechBackend == .whisper {
             // заранее загружаем модель, чтобы первый кусок не ждал
             if let path = ModelStore.shared.path(for: effectiveModel) {
                 liveQueue.async { try? self.engine.load(path: path) }
@@ -1419,7 +1428,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let segs = liveSegs.sorted { $0.t < $1.t }
             var m = Store.loadMeta(id)
             m.segs = segs
-            m.model = effectiveModel
+            m.model = liveSpeechBackend == .apple ? "apple-speech" : effectiveModel
             m.live = true
             Store.saveMeta(id, m)
             try? Recorder.render(segs, ts: tsInTxt).write(to: Store.txt(id), atomically: true, encoding: .utf8)
@@ -1474,7 +1483,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         let modelID = effectiveModel
-        guard let path = ModelStore.shared.path(for: modelID) else {
+        let backend = liveSpeechBackend
+        let path = ModelStore.shared.path(for: modelID)
+        guard backend == .apple || path != nil else {
             abandonLive("Модель недоступна. Запись будет сохранена для расшифровки.")
             return
         }
@@ -1494,8 +1505,13 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let t0 = Date()
             var segs: [Seg] = []
             do {
-                try self.engine.load(path: path)
-                segs = self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
+                if backend == .apple {
+                    segs = try AppleLocalSpeech.transcribe(samples, language: lang, offset: start,
+                                                          cancelled: { flag.value })
+                } else if let path {
+                    try self.engine.load(path: path)
+                    segs = self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
+                }
             } catch {
                 DispatchQueue.main.async {
                     guard self.liveStopFlag === flag else { return }
@@ -1511,7 +1527,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard !flag.value else { return }
                 self.liveSegs.append(contentsOf: segs)
                 self.updateLiveText()
-                self.recordSpeed(spent / max(0.1, audioSeconds), modelID: modelID)
+                if backend == .whisper { self.recordSpeed(spent / max(0.1, audioSeconds), modelID: modelID) }
             }
         }
     }
@@ -1651,6 +1667,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let mid = ModelStore.shared.path(for: modelID) != nil ? modelID : "base"
         let path = ModelStore.shared.path(for: mid)
         let lang = language
+        let preferredSpeech = SpeechBackend.selected()
         let ts = tsInTxt
         let th = threads
         let wav = Store.wav(id)
@@ -1660,15 +1677,18 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             var segs: [Seg] = []
             var failed: String? = nil
             do {
-                guard let p = path else { throw EngineError.noModel }
-                try self.engine.load(path: p)
+                let backend = try preferredSpeech.resolve(language: lang)
+                if backend == .whisper {
+                    guard let path else { throw EngineError.noModel }
+                    try self.engine.load(path: path)
+                }
                 let file = try AVAudioFile(forReading: wav)
                 let fmt = file.processingFormat
                 guard fmt.sampleRate == 16000 else {
                     throw NSError(domain: "rec", code: 1,
                                   userInfo: [NSLocalizedDescriptionKey: "Нужен звук 16 кГц"])
                 }
-                let chunkFrames = AVAudioFrameCount(16000 * 120)
+                let chunkFrames = AVAudioFrameCount(16000 * (backend == .apple ? 15 : 120))
                 var finished = false
 
                 while !finished && file.framePosition < file.length {
@@ -1686,14 +1706,20 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         }
                         let samples = Array(UnsafeBufferPointer(start: buf.floatChannelData![0],
                                                                 count: Int(buf.frameLength)))
-                        let part = self.engine.transcribe(samples: samples, language: lang,
-                                                          offset: Double(startFrame) / 16000.0, threads: th)
+                        let offset = Double(startFrame) / 16000.0
+                        let part: [Seg]
+                        if backend == .apple {
+                            part = try AppleLocalSpeech.transcribe(samples, language: lang, offset: offset,
+                                                                   cancelled: { self.isTranscriptionCancelled(id) })
+                        } else {
+                            part = self.engine.transcribe(samples: samples, language: lang, offset: offset, threads: th)
+                        }
                         if self.isTranscriptionCancelled(id) {
                             finished = true
                             return
                         }
                         segs.append(contentsOf: part)
-                        if let storageFailure = self.persistTranscriptionProgress(id, segments: segs, model: mid, timestamps: ts) {
+                        if let storageFailure = self.persistTranscriptionProgress(id, segments: segs, model: backend == .apple ? "apple-speech" : mid, timestamps: ts) {
                             if storageFailure != "cancelled" { failed = storageFailure }
                             finished = true
                             return
@@ -4829,6 +4855,7 @@ struct SettingsView: View {
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("cleanDays") private var cleanDays = 0
     @AppStorage("liveOn") private var liveOn = false
+    @AppStorage("speechBackend") private var speechBackend = "whisper"
     @AppStorage("backupDays") private var backupDays = 7
     @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("onboardingStep") private var onboardingStep = 0
@@ -5266,6 +5293,19 @@ struct SettingsView: View {
     private var transcribeSection: some View {
         Section(header: Text("Расшифровка"),
                 footer: Text("«Авто» для потоков подбирает число под процессор. Режим «только на зарядке» бережёт батарею старого телефона: очередь подождёт, пока ты подключишь зарядку. Для смысловых названий нужна скачанная локальная модель ИИ; без неё останется дата записи.")) {
+            Picker("Движок", selection: $speechBackend) {
+                Text("Автоматически").tag(SpeechBackend.automatic.rawValue)
+                Text("Apple Speech").tag(SpeechBackend.apple.rawValue)
+                Text("Whisper").tag(SpeechBackend.whisper.rawValue)
+            }
+            .onChange(of: speechBackend) { _, selected in
+                if selected != SpeechBackend.whisper.rawValue,
+                   SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                    SFSpeechRecognizer.requestAuthorization { _ in }
+                }
+            }
+            Text("Apple Speech используется только при локальной поддержке языка. Для автоопределения языка используется Whisper в автоматическом режиме.")
+                .font(.footnote).foregroundStyle(Theme.muted)
             Picker("Язык", selection: $lang) {
                 Text("Русский").tag("ru")
                 Text("English").tag("en")
@@ -5291,7 +5331,7 @@ struct SettingsView: View {
 
     private var recordFootnote: String {
         var t = "Длинная запись пишется частями, потом они склеиваются в одну запись, а сами части остаются резервными копиями на случай сбоя. При заряде 5% запись сохраняется и останавливается сама."
-        t += "\n\nРасшифровка на лету превращает речь в текст прямо во время записи. Нужен быстрый телефон: на слабом (например, iPhone 7) приложение само её отключит, если не успевает за речью."
+        t += "\n\nРасшифровка на лету превращает речь в текст прямо во время записи. Если очередь не успевает за речью, аудио продолжает записываться, а расшифровка выполняется после остановки."
         let rtf = UserDefaults.standard.double(forKey: "rtfLive_\(modelID)")
         if rtf > 0 {
             t += " Последнее измерение для этой модели: \(String(format: "%.2f", rtf)) (меньше 1 значит быстрее речи)."
@@ -5301,7 +5341,10 @@ struct SettingsView: View {
 
     private var recordSection: some View {
         Section(header: Text("Запись"), footer: Text(recordFootnote)) {
-            Toggle("Расшифровка на лету", isOn: $liveOn)
+            Picker("Режим расшифровки", selection: $liveOn) {
+                Text("Экономичный · после записи").tag(false)
+                Text("Сбалансированный · каждые 15 секунд").tag(true)
+            }
             Picker("Длина резервной части", selection: $chunk) {
                 ForEach([2, 5, 10, 15, 30], id: \.self) { m in
                     Text("\(m) мин").tag(m)
