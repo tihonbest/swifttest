@@ -534,7 +534,14 @@ struct BookReaderView: View {
     @StateObject private var store = BooksLibraryStore.shared
     @Environment(\.presentationMode) private var presentation
     @AppStorage("booksReaderLayout") private var readerLayout = 0
-    @State private var currentPage = 0
+    @State private var currentPage: Int
+    @State private var writing = false
+    @State private var preview: Double?
+
+    init(book: LibraryBook) {
+        self.book = book
+        _currentPage = State(initialValue: min(max(0, book.lastPage), max(0, book.pageCount - 1)))
+    }
     @State private var showBookmarks = false
     @State private var showStudyPanel = false
 
@@ -546,13 +553,21 @@ struct BookReaderView: View {
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
-                PDFBookView(
-                    url: store.fileURL(for: book),
-                    currentPage: $currentPage,
-                    layout: readerLayout
-                )
-                .background(Theme.bg)
-
+                GeometryReader { proxy in
+                    let wide = proxy.size.width >= 760
+                    let layout = wide ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
+                    layout {
+                        PDFBookView(url: store.fileURL(for: book), currentPage: $currentPage, layout: readerLayout)
+                            .id(readerLayout)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(width: writing && wide ? proxy.size.width * 0.47 : nil,
+                                   height: writing && !wide ? proxy.size.height * 0.43 : nil)
+                            .clipped()
+                        if writing {
+                            BookMargin(book: book, index: currentPage).id(currentPage)
+                        }
+                    }
+                }
                 readerBar
             }
             .background(Theme.bg)
@@ -574,9 +589,9 @@ struct BookReaderView: View {
                     Button {
                         showBookmarks = true
                     } label: {
-                        Image(systemName: "list.bullet")
+                        Image(systemName: "magnifyingglass")
                     }
-                    .accessibilityLabel("Закладки")
+                    .accessibilityLabel("Поиск, страницы и закладки")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -588,8 +603,7 @@ struct BookReaderView: View {
                 }
             }
             .onAppear {
-                currentPage = book.lastPage
-                store.updateProgress(book.id, page: book.lastPage)
+                store.updateProgress(book.id, page: currentPage)
             }
             .sheet(isPresented: $showStudyPanel) {
                 BookStudyPanel(book: book, page: currentPage)
@@ -597,19 +611,24 @@ struct BookReaderView: View {
             .onChange(of: currentPage) { page in
                 store.updateProgress(book.id, page: page)
             }
-            .confirmationDialog("Закладки", isPresented: $showBookmarks, titleVisibility: .visible) {
-                ForEach(bookmarks, id: \.self) { page in
-                    Button("Страница \(page + 1)") { currentPage = page }
-                }
-            } message: {
-                Text(bookmarks.isEmpty ? "В этой книге пока нет закладок." : "Перейти к сохранённой странице")
+            .sheet(isPresented: $showBookmarks) {
+                BookNavigator(url: store.fileURL(for: book), count: book.pageCount, page: $currentPage, bookmarks: bookmarks)
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
     private var readerBar: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 12) {
+            Menu {
+                Picker("Страницы", selection: $readerLayout) {
+                    Text("Вертикальная лента").tag(0)
+                    Text("Перелистывание").tag(1)
+                    Text("Разворот").tag(2)
+                }
+                ShareLink(item: store.fileURL(for: book)) { Label("Поделиться PDF", systemImage: "square.and.arrow.up") }
+            } label: { Image(systemName: "book") }
+            .accessibilityLabel("Вид и экспорт")
             Button {
                 currentPage = max(0, currentPage - 1)
             } label: {
@@ -619,13 +638,16 @@ struct BookReaderView: View {
             .disabled(currentPage <= 0)
 
             VStack(spacing: 3) {
-                Text("Страница \(min(currentPage + 1, max(1, book.pageCount))) из \(book.pageCount)")
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(Theme.text)
-                ProgressView(value: book.pageCount > 0 ? Double(currentPage + 1) : 0,
-                             total: Double(max(1, book.pageCount)))
-                    .tint(Theme.accent)
-                    .frame(maxWidth: 180)
+                Text("\(Int(preview ?? Double(currentPage)) + 1) из \(book.pageCount)").font(.caption.monospacedDigit())
+                if book.pageCount > 1 {
+                    Slider(value: Binding(get: { preview ?? Double(currentPage) }, set: { preview = $0 }),
+                           in: 0...Double(book.pageCount-1), step: 1, onEditingChanged: { editing in
+                        if !editing, let target = preview {
+                            currentPage = Int(target)
+                            preview = nil
+                        }
+                    }).accessibilityLabel("Страница")
+                }
             }
 
             Button {
@@ -635,6 +657,9 @@ struct BookReaderView: View {
                     .font(.headline)
             }
             .disabled(currentPage >= book.pageCount - 1)
+            Button { writing.toggle() } label: {
+                Image(systemName: writing ? "pencil.circle.fill" : "pencil.circle").font(.title2)
+            }.accessibilityLabel(writing ? "Скрыть конспект" : "Писать рядом с книгой")
         }
         .foregroundColor(Theme.accent)
         .padding(.horizontal, 20)
@@ -658,17 +683,16 @@ private struct PDFBookView: UIViewRepresentable {
         view.backgroundColor = Theme.uiBg
         view.document = PDFDocument(url: url)
         view.autoScales = true
-        view.displayDirection = .horizontal
+        view.displayDirection = layout == 1 ? .horizontal : .vertical
         configure(view)
-        context.coordinator.attach(to: view)
         if let page = view.document?.page(at: currentPage) {
             view.go(to: page)
         }
+        context.coordinator.attach(to: view)
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
-        configure(view)
         if let page = view.document?.page(at: currentPage),
            view.currentPage !== page {
             view.go(to: page)
@@ -707,7 +731,11 @@ private struct PDFBookView: UIViewRepresentable {
                       let page = view.currentPage,
                       let document = view.document else { return }
                 let index = document.index(for: page)
-                if index >= 0 { self.currentPage = index }
+                guard index >= 0, index < document.pageCount else { return }
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard view?.currentPage === page, self?.currentPage != index else { return }
+                    self?.currentPage = index
+                }
             }
         }
 

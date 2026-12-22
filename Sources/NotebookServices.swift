@@ -70,11 +70,13 @@ enum NotebookPDFExporter {
             let drawing = store.drawing(notebookID: notebook.id, pageID: page.id)
             var recognized = page.recognizedText
             if recognized.isEmpty && !drawing.strokes.isEmpty {
-                recognized = try await NotebookHandwritingRecognizer.recognize(
+                recognized = (try? await NotebookHandwritingRecognizer.recognize(
                     drawing,
                     languages: languages
-                )
-                store.saveRecognizedText(recognized, in: notebook.id, pageID: page.id)
+                )) ?? ""
+                if !recognized.isEmpty, store.drawing(notebookID: notebook.id, pageID: page.id) == drawing {
+                    store.saveRecognizedText(recognized, in: notebook.id, pageID: page.id)
+                }
             }
             pages.append((page, drawing, recognized))
         }
@@ -82,24 +84,20 @@ enum NotebookPDFExporter {
         let data = renderer.pdfData { context in
             for (page, drawing, recognized) in pages {
                 context.beginPage()
-                drawPaper(page.paperStyle, in: context.cgContext, rect: pageRect)
-
-                let contentRect = pageRect.insetBy(dx: 34, dy: 34)
-                if !drawing.bounds.isNull && !drawing.bounds.isEmpty {
-                    let source = drawing.bounds.insetBy(dx: -12, dy: -12)
-                    let image = drawing.image(from: source, scale: 2)
-                    let scale = min(contentRect.width / image.size.width,
-                                    contentRect.height / image.size.height)
-                    let fittedSize = CGSize(width: image.size.width * scale,
-                                            height: image.size.height * scale)
-                    let target = CGRect(
-                        x: contentRect.midX - fittedSize.width / 2,
-                        y: contentRect.midY - fittedSize.height / 2,
-                        width: fittedSize.width,
-                        height: fittedSize.height
-                    )
-                    image.draw(in: target)
+                let size = sheetSize(drawing)
+                let source = CGRect(origin: .zero, size: size)
+                let scale = min(pageRect.width / size.width, pageRect.height / size.height)
+                context.cgContext.saveGState()
+                context.cgContext.scaleBy(x: scale, y: scale)
+                drawPaper(page.paperStyle, in: context.cgContext, rect: source)
+                if !drawing.strokes.isEmpty {
+                    autoreleasepool {
+                        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                            drawing.image(from: source, scale: min(2, 3000 / max(size.width, size.height))).draw(in: source)
+                        }
+                    }
                 }
+                context.cgContext.restoreGState()
 
                 // Invisible PDF text keeps handwriting searchable in compatible PDF readers.
                 if !recognized.isEmpty, let cg = UIGraphicsGetCurrentContext() {
@@ -127,7 +125,13 @@ enum NotebookPDFExporter {
         return url
     }
 
-    private static func drawPaper(_ style: String, in context: CGContext, rect: CGRect) {
+    static func sheetSize(_ drawing: PKDrawing) -> CGSize {
+        let bounds = drawing.bounds
+        return CGSize(width: max(840, bounds.isNull ? 0 : ceil(bounds.maxX)),
+                      height: max(1188, bounds.isNull ? 0 : ceil(bounds.maxY)))
+    }
+
+    static func drawPaper(_ style: String, in context: CGContext, rect: CGRect) {
         context.saveGState()
         context.setFillColor(UIColor.white.cgColor)
         context.fill(rect)

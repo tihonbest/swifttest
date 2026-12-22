@@ -337,7 +337,7 @@ private struct AIChatConversationView: View {
                                     } else if aiHub.streamingText.isEmpty {
                                         Text("Думаю…").foregroundColor(Theme.muted)
                                     } else {
-                                        Text(aiHub.streamingText)
+                                        NotebookMarkdownView(markdown: aiHub.streamingText)
                                             .font(.system(size: 16))
                                             .foregroundColor(Theme.text)
                                             .textSelection(.enabled)

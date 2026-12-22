@@ -39,6 +39,8 @@ struct Notebook: Codable, Identifiable, Equatable {
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var paperStyle: String = "ruled"
+    var sourceBook: UUID?
+    var sourcePages: [String: UUID]?
     var pages: [NotebookPage] = [NotebookPage(title: "Страница 1")]
 }
 
@@ -96,6 +98,37 @@ final class NotebookStore: ObservableObject {
             return notebook.id
         } catch {
             lastError = "Не удалось создать конспект."
+            return nil
+        }
+    }
+
+    func pageForBook(_ book: LibraryBook, index: Int) -> (UUID, UUID)? {
+        let key = String(index)
+        if let n = notebooks.first(where: { $0.sourceBook == book.id }) {
+            if let id = n.sourcePages?[key], n.pages.contains(where: { $0.id == id }) {
+                return (n.id, id)
+            }
+            let page = NotebookPage(title: "Книга · с. \(index + 1)", paperStyle: n.paperStyle)
+            update(n.id) {
+                $0.pages.append(page)
+                var links = $0.sourcePages ?? [:]
+                links[key] = page.id
+                $0.sourcePages = links
+            }
+            guard notebooks.contains(where: { $0.id == n.id && $0.sourcePages?[key] == page.id }) else { return nil }
+            return (n.id, page.id)
+        }
+        let style = UserDefaults.standard.string(forKey: "notebookDefaultPaperStyle") ?? "grid"
+        let page = NotebookPage(title: "Книга · с. \(index + 1)", paperStyle: style)
+        let n = Notebook(title: book.title, paperStyle: style, sourceBook: book.id,
+                         sourcePages: [key: page.id], pages: [page])
+        do {
+            try fm.createDirectory(at: folder(n.id), withIntermediateDirectories: true)
+            try persist(n)
+            notebooks.insert(n, at: 0)
+            return (n.id, page.id)
+        } catch {
+            lastError = "Не удалось создать конспект книги."
             return nil
         }
     }
@@ -251,6 +284,14 @@ struct NotebookLibraryView: View {
     @State private var newTitle = ""
     @State private var notebookToDelete: Notebook?
 
+    @State private var search = ""
+    private var matches: [Notebook] {
+        store.notebooks.filter { n in
+            search.isEmpty || n.title.localizedCaseInsensitiveContains(search) ||
+            n.pages.contains { $0.recognizedText.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
 
     var body: some View {
@@ -281,7 +322,7 @@ struct NotebookLibraryView: View {
                         .padding()
                     } else {
                         LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(store.notebooks) { notebook in
+                            ForEach(matches) { notebook in
                                 Button { openedNotebook = notebook.id } label: {
                                     NotebookCard(notebook: notebook)
                                 }
@@ -306,6 +347,7 @@ struct NotebookLibraryView: View {
                 }
             }
             .navigationTitle("Конспекты")
+            .searchable(text: $search, prompt: "Название или распознанный текст")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Готово") { dismiss() }
@@ -412,6 +454,7 @@ struct NotebookEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = NotebookStore.shared
     @ObservedObject private var aiHub = LocalAIHub.shared
+    @State private var linkedBook: LibraryBook?
     @State private var selectedPageID: UUID?
     @State private var drawing = PKDrawing()
     @State private var title = ""
@@ -527,7 +570,7 @@ struct NotebookEditorView: View {
                                                     ScrollView {
                                                         Group {
                                                             if aiHub.isGenerating {
-                                                                Text(assistantResult)
+                                                                NotebookMarkdownView(markdown: assistantResult)
                                                                     .font(.system(size: 16))
                                                                     .foregroundColor(Theme.text)
                                                                     .textSelection(.enabled)
@@ -615,13 +658,16 @@ struct NotebookEditorView: View {
                     .padding(.vertical, 8)
                     .background(Theme.surface)
 
-                    PencilCanvas(drawing: $drawing)
-                        .background(PaperBackground(style: paperStyle))
-                        .padding(12)
-                        .onChange(of: drawing) { value in
-                            guard let pageID = selectedPageID else { return }
-                            store.save(value, notebookID: notebookID, pageID: pageID)
-                        }
+                    if let id = selectedPageID {
+                        InkDesk(initial: drawing, paper: paperStyle) { value in
+                            store.save(value, notebookID: notebookID, pageID: id)
+                            if selectedPageID == id && drawing != value {
+                                drawing = value
+                                recognizedText = ""
+                                assistantResult = ""
+                            }
+                        }.id(id)
+                    }
                 } else {
                     Text("Конспект не найден.")
                         .foregroundColor(Theme.muted)
@@ -637,10 +683,16 @@ struct NotebookEditorView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { drawing = PKDrawing() } label: {
-                        Image(systemName: "eraser")
+                    if let bookID = notebook?.sourceBook,
+                       let book = BooksLibraryStore.shared.books.first(where: { $0.id == bookID }),
+                       let link = notebook?.sourcePages?.first(where: { $0.value == selectedPageID }),
+                       let number = Int(link.key) {
+                        Button {
+                            var copy = book
+                            copy.lastPage = number
+                            linkedBook = copy
+                        } label: { Label("К странице книги", systemImage: "book") }
                     }
-                    .accessibilityLabel("Очистить страницу")
                 }
             }
         }
@@ -649,8 +701,12 @@ struct NotebookEditorView: View {
             if let notebook = notebook {
                 title = notebook.title
                 paperStyle = notebook.paperStyle
-                selectPage(notebook.pages.first?.id)
+                let saved = UserDefaults.standard.string(forKey: "page." + notebookID.uuidString)
+                selectPage(notebook.pages.first(where: { $0.id.uuidString == saved })?.id ?? notebook.pages.first?.id)
             }
+        }
+        .fullScreenCover(item: $linkedBook, onDismiss: { selectPage(selectedPageID) }) { book in
+            BookReaderView(book: book)
         }
         .sheet(isPresented: $showRecognizedText) {
             NavigationView {
@@ -690,17 +746,19 @@ struct NotebookEditorView: View {
             NotebookPDFShareSheet(url: item.url)
         }
         .alert("Конспекты", isPresented: Binding(
-            get: { exportError != nil },
-            set: { if !$0 { exportError = nil } }
+            get: { exportError != nil || store.lastError != nil },
+            set: { if !$0 { exportError = nil; store.lastError = nil } }
         )) {
             Button("ОК") { exportError = nil }
         } message: {
-            Text(exportError ?? "")
+            Text(exportError ?? store.lastError ?? "")
         }
     }
 
     private func selectPage(_ id: UUID?) {
         selectedPageID = id
+        assistantResult = ""
+        UserDefaults.standard.set(id?.uuidString, forKey: "page." + notebookID.uuidString)
         if let id = id {
             drawing = store.drawing(notebookID: notebookID, pageID: id)
             if let selected = notebook?.pages.first(where: { $0.id == id }) {
@@ -732,14 +790,17 @@ struct NotebookEditorView: View {
 
     private func recognizeCurrentPage() {
         guard let pageID = selectedPageID else { return }
+        let snapshot = drawing
         isRecognizing = true
         Task {
             do {
                 let text = try await NotebookHandwritingRecognizer.recognize(
-                    drawing,
+                    snapshot,
                     languages: recognitionLanguages
                 )
                 await MainActor.run {
+                    isRecognizing = false
+                    guard store.drawing(notebookID: notebookID, pageID: pageID) == snapshot else { return }
                     store.saveRecognizedText(text, in: notebookID, pageID: pageID)
                     isRecognizing = false
                     // The user may have navigated while Vision was processing.
@@ -821,103 +882,5 @@ struct NotebookEditorView: View {
                 }
             }
         }
-    }
-}
-
-private struct PencilCanvas: UIViewRepresentable {
-    @Binding var drawing: PKDrawing
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIView(context: Context) -> PKCanvasView {
-        let view = PKCanvasView()
-        view.backgroundColor = .clear
-        view.isOpaque = false
-        view.drawingPolicy = .pencilOnly
-        view.tool = PKInkingTool(.pencil, color: .label, width: 4)
-        view.delegate = context.coordinator
-        view.alwaysBounceVertical = true
-        view.minimumZoomScale = 1
-        view.maximumZoomScale = 1
-        view.drawing = drawing
-
-        let picker = PKToolPicker()
-        picker.addObserver(view)
-        picker.setVisible(true, forFirstResponder: view)
-        context.coordinator.toolPicker = picker
-        view.becomeFirstResponder()
-        return view
-    }
-
-    func updateUIView(_ uiView: PKCanvasView, context: Context) {
-        if uiView.drawing != drawing { uiView.drawing = drawing }
-    }
-
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
-        var parent: PencilCanvas
-        var toolPicker: PKToolPicker?
-        init(_ parent: PencilCanvas) { self.parent = parent }
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            parent.drawing = canvasView.drawing
-        }
-    }
-}
-
-private struct PaperBackground: View {
-    let style: String
-
-    var body: some View {
-        GeometryReader { proxy in
-            Canvas { context, size in
-                let color = Color(uiColor: .separator).opacity(0.28)
-                switch style {
-                case "ruled":
-                    stride(from: 28.0, through: size.height, by: 28.0).forEach { y in
-                        var path = Path()
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                        context.stroke(path, with: .color(color), lineWidth: 0.6)
-                    }
-                case "grid":
-                    stride(from: 24.0, through: size.width, by: 24.0).forEach { x in
-                        var path = Path()
-                        path.move(to: CGPoint(x: x, y: 0))
-                        path.addLine(to: CGPoint(x: x, y: size.height))
-                        context.stroke(path, with: .color(color), lineWidth: 0.45)
-                    }
-                    stride(from: 24.0, through: size.height, by: 24.0).forEach { y in
-                        var path = Path()
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                        context.stroke(path, with: .color(color), lineWidth: 0.45)
-                    }
-                case "dots":
-                    for x in stride(from: 12.0, through: size.width, by: 24.0) {
-                        for y in stride(from: 12.0, through: size.height, by: 24.0) {
-                            let rect = CGRect(x: x, y: y, width: 2, height: 2)
-                            context.fill(Path(ellipseIn: rect), with: .color(color))
-                        }
-                    }
-                case "millimeter":
-                    stride(from: 10.0, through: size.width, by: 10.0).forEach { x in
-                        var path = Path()
-                        path.move(to: CGPoint(x: x, y: 0))
-                        path.addLine(to: CGPoint(x: x, y: size.height))
-                        let alpha = x.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
-                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
-                    }
-                    stride(from: 10.0, through: size.height, by: 10.0).forEach { y in
-                        var path = Path()
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                        let alpha = y.truncatingRemainder(dividingBy: 50) == 0 ? 1.0 : 0.45
-                        context.stroke(path, with: .color(color.opacity(alpha)), lineWidth: 0.35)
-                    }
-                default:
-                    break
-                }
-            }
-        }
-        .background(Color(uiColor: .systemBackground))
     }
 }
