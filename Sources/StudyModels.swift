@@ -253,9 +253,28 @@ struct WorkspaceLayout {
     let width: CGFloat
     let detail: Bool
     let focus: Bool
+    var sidebarHidden = false
     var compact: Bool { width < 600 }
     var showsList: Bool { !focus && (!compact || !detail) }
-    var showsSidebar: Bool { showsList && width >= 960 }
+    var showsSidebar: Bool { showsList && width >= 960 && !sidebarHidden }
     var showsDetail: Bool { !compact || detail || focus }
     var listWidth: CGFloat { compact ? width : min(310, max(240, width * 0.31)) }
+}
+
+enum TranscriptOverlap {
+    static func removeRepeatedPrefix(previous: String, next: String) -> String {
+        let older = previous.split(whereSeparator: \.isWhitespace)
+        let newer = next.split(whereSeparator: \.isWhitespace)
+        let limit = min(8, older.count, newer.count)
+        guard limit >= 2 else { return next }
+        func normalized(_ word: Substring) -> String {
+            word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        }
+        for count in stride(from: limit, through: 2, by: -1) {
+            let tail = older.suffix(count).map(normalized)
+            guard tail.allSatisfy({ !$0.isEmpty }), tail == newer.prefix(count).map(normalized) else { continue }
+            return newer.dropFirst(count).joined(separator: " ")
+        }
+        return next
+    }
 }

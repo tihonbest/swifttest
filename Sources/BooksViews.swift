@@ -500,6 +500,7 @@ struct BookReaderView: View {
     @State private var quote: BookStudyEntry?
     @State private var readerError: String?
     @State private var chapters: [BookChapter] = []
+    @AppStorage("booksReaderSurround") private var readerSurround = 0
     @State private var focus = false
     @State private var preview: Double?
 
@@ -528,7 +529,7 @@ struct BookReaderView: View {
                     let layout = wide ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
                     layout {
                         PDFBookView(url: store.fileURL(for: book), currentPage: $currentPage, layout: readerLayout,
-                                    selection: selection, annotations: notes.items(for: book.id).filter { $0.highlights != nil })
+                                    selection: selection, surround: readerSurround, annotations: notes.items(for: book.id).filter { $0.highlights != nil })
                             .id(readerLayout)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(width: writing && wide ? proxy.size.width * 0.47 : nil,
@@ -627,6 +628,11 @@ struct BookReaderView: View {
                     Text("Перелистывание").tag(1)
                     Text("Разворот").tag(2)
                 }
+                Picker("Фон вокруг страницы", selection: $readerSurround) {
+                    Text("По теме").tag(0)
+                    Text("Светлый").tag(1)
+                    Text("Тёмный").tag(2)
+                }
                 ShareLink(item: store.fileURL(for: book)) { Label("Поделиться PDF", systemImage: "square.and.arrow.up") }
             } label: { Image(systemName: "book") }
             .accessibilityLabel("Вид и экспорт")
@@ -685,6 +691,7 @@ private struct PDFBookView: UIViewRepresentable {
     @Binding var currentPage: Int
     let layout: Int
     let selection: ReadingSelection
+    let surround: Int
     let annotations: [BookStudyEntry]
 
     func makeCoordinator() -> Coordinator {
@@ -693,7 +700,7 @@ private struct PDFBookView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
-        view.backgroundColor = Theme.uiBg
+        applySurround(to: view)
         view.document = PDFDocument(url: url)
         view.autoScales = true
         view.displayDirection = layout == 1 ? .horizontal : .vertical
@@ -707,10 +714,18 @@ private struct PDFBookView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        applySurround(to: view)
         context.coordinator.sync(annotations, in: view)
         context.coordinator.applyPageSelection(to: view)
     }
 
+    private func applySurround(to view: PDFView) {
+        switch surround {
+        case 1: view.backgroundColor = .systemGray6.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        case 2: view.backgroundColor = .black
+        default: view.backgroundColor = Theme.uiBg
+        }
+    }
     private func configure(_ view: PDFView) {
         switch layout {
         case 1:

@@ -52,28 +52,12 @@ struct RootView: View {
     @State private var locked = UserDefaults.standard.bool(forKey: "lock")
     @State private var authing = false
     @AppStorage("theme") private var theme = 0
+    @AppStorage("appFont") private var appFont = 0
     @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("hasCompletedOnboardingV2") private var hasCompletedOnboardingV2 = false
     @AppStorage("profileName") private var profileName = ""
 
-    private var selectedAccent: Color {
-        switch accentColor {
-        case 1: return Color(uiColor: Theme.ui(0x78836A, 0xA6B18F))
-        case 2: return Color(uiColor: Theme.ui(0x945B57, 0xC88C83))
-        case 3: return Color(uiColor: Theme.ui(0xB58A45, 0xD5AE69))
-        case 4: return Color(uiColor: Theme.ui(0x647782, 0x9AAEB8))
-        default: return Color(uiColor: Theme.ui(0x365FC4, 0x98B5FF))
-        }
-    }
-
-    private var scheme: ColorScheme? {
-        switch theme {
-        case 1: return .light
-        case 2: return .dark
-        default: return nil
-        }
-    }
-
+    private var appearance: AppAppearance { AppAppearance(rawValue: theme) ?? .system }
     var body: some View {
         ZStack {
             RecorderView()
@@ -90,8 +74,10 @@ struct RootView: View {
             }
         }
         .environment(\.appMotion, motion)
-        .preferredColorScheme(scheme)
-        .tint(selectedAccent)
+        .preferredColorScheme(appearance.scheme)
+        .backgroundStyle(Theme.bg)
+        .font(Theme.serif(appFont == 1 ? 17 : 16))
+        .tint(Theme.accent)
         .animation(motion.panel, value: accentColor)
         .onAppear { if locked { unlock() } }
         .onChange(of: phase) { p in
@@ -203,6 +189,59 @@ private struct ProfileNameView: View {
 
 // MARK: - Тема и форматы
 
+enum AppAppearance: Int, CaseIterable {
+    // The first three values are persisted by earlier releases.
+    case system, light, dark, graphite, oled, paper, midnight, sage, lavender, monochrome
+
+    var title: String {
+        switch self {
+        case .system: return "Системная"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        case .graphite: return "Графитовая"
+        case .oled: return "OLED"
+        case .paper: return "Бумажная"
+        case .midnight: return "Полночь"
+        case .sage: return "Шалфей"
+        case .lavender: return "Лаванда"
+        case .monochrome: return "Монохромная"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark, .graphite, .oled, .midnight: return .dark
+        default: return .light
+        }
+    }
+
+    struct Surfaces {
+        let background: UInt32
+        let surface: UInt32
+        let elevated: UInt32
+        let line: UInt32
+        init(_ background: UInt32, _ surface: UInt32, _ elevated: UInt32, _ line: UInt32) {
+            self.background = background
+            self.surface = surface
+            self.elevated = elevated
+            self.line = line
+        }
+    }
+
+    var surfaces: Surfaces? {
+        switch self {
+        case .system, .light, .dark: return nil
+        case .graphite: return Surfaces(0x181818, 0x232323, 0x2D2D2D, 0x484848)
+        case .oled: return Surfaces(0x000000, 0x111111, 0x1B1B1B, 0x353535)
+        case .paper: return Surfaces(0xF3EEE4, 0xFFFCF5, 0xFFFDF9, 0xDED4C1)
+        case .midnight: return Surfaces(0x11162B, 0x1B2340, 0x253052, 0x3E4B70)
+        case .sage: return Surfaces(0xEEF3EE, 0xFAFCFA, 0xFFFFFF, 0xD2DED3)
+        case .lavender: return Surfaces(0xF2EEF8, 0xFCF9FF, 0xFFFFFF, 0xE1D7EF)
+        case .monochrome: return Surfaces(0xF2F2F2, 0xFAFAFA, 0xFFFFFF, 0xD7D7D7)
+        }
+    }
+}
 enum Theme {
     // Semantic palette for the Editorial design system.
     // Keep every screen on these shared tokens instead of defining local colors.
@@ -216,17 +255,28 @@ enum Theme {
         }
     }
 
-    // Paper-like light surfaces and a charcoal dark appearance.
-    static let uiBg = ui(0xF3F5F9, 0x14171D)
+    private static var appearance: AppAppearance {
+        AppAppearance(rawValue: UserDefaults.standard.integer(forKey: "theme")) ?? .system
+    }
+
+    private static func surfaceColor(_ key: KeyPath<AppAppearance.Surfaces, UInt32>,
+                                     light: UInt32, dark: UInt32) -> UIColor {
+        if let palette = appearance.surfaces {
+            let color = palette[keyPath: key]
+            return ui(color, color)
+        }
+        return ui(light, dark)
+    }
+
+    static var uiBg: UIColor { surfaceColor(\.background, light: 0xF3F5F9, dark: 0x14171D) }
     static let uiText = ui(0x202631, 0xEEF2F8)
 
-    static let bg = Color(uiColor: uiBg)
-    static let surface = Color(ui(0xFFFFFF, 0x20242C))
+    static var bg: Color { Color(uiColor: uiBg) }
+    static var surface: Color { Color(uiColor: surfaceColor(\.surface, light: 0xFFFFFF, dark: 0x20242C)) }
     static let text = Color(uiColor: uiText)
     static let muted = Color(uiColor: ui(0x606B7C, 0xADB7C6))
-    static let line = Color(uiColor: ui(0xDDE3ED, 0x373E4B))
-    static let elevatedSurface = Color(uiColor: ui(0xFFFFFF, 0x2A303B))
-
+    static var line: Color { Color(uiColor: surfaceColor(\.line, light: 0xDDE3ED, dark: 0x373E4B)) }
+    static var elevatedSurface: Color { Color(uiColor: surfaceColor(\.elevated, light: 0xFFFFFF, dark: 0x2A303B)) }
     // Accent choices stay within the editorial palette and remain legible in both appearances.
     static var accent: Color {
         switch UserDefaults.standard.integer(forKey: "accentColor") {
@@ -243,16 +293,19 @@ enum Theme {
     static let hasPT: Bool = UIFont.familyNames.contains("PT Serif")
 
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        if hasPT { return Font.custom("PT Serif", size: size).weight(weight) }
+        let style = UserDefaults.standard.integer(forKey: "appFont")
+        if style == 1 { return Font.system(size: size, weight: weight) }
+        if style == 0 && hasPT { return Font.custom("PT Serif", size: size).weight(weight) }
         return Font.system(size: size, weight: weight, design: .serif)
     }
 
     static func uiSerif(_ size: CGFloat, bold: Bool) -> UIFont {
-        if hasPT, let f = UIFont(name: bold ? "PTSerif-Bold" : "PTSerif-Regular", size: size) {
+        let style = UserDefaults.standard.integer(forKey: "appFont")
+        if style == 0, hasPT, let f = UIFont(name: bold ? "PTSerif-Bold" : "PTSerif-Regular", size: size) {
             return f
         }
         let base = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
-        if let d = base.fontDescriptor.withDesign(.serif) {
+        if style != 1, let d = base.fontDescriptor.withDesign(.serif) {
             return UIFont(descriptor: d, size: size)
         }
         return base
@@ -791,6 +844,8 @@ final class Capture {
     private var pending: [Float] = []
     private var pendingStart = 0
     private static let liveChunkFrames = 15 * 16000
+    private static let liveOverlapFrames = 12_000
+    private var overlap: [Float] = []
 
     var onLevel: ((Float, Double) -> Void)?
     var onChunk: (([Float], Double) -> Void)?
@@ -917,8 +972,9 @@ final class Capture {
     private func emitPending(frameCount: Int? = nil) {
         guard !pending.isEmpty else { return }
         let count = min(frameCount ?? pending.count, pending.count)
-        let samples = Array(pending.prefix(count))
-        let start = Double(pendingStart) / 16000.0
+        let samples = overlap + Array(pending.prefix(count))
+        let start = Double(pendingStart - overlap.count) / 16000.0
+        overlap = frameCount == nil ? [] : Array(samples.suffix(Self.liveOverlapFrames))
         pendingStart += count
         pending.removeFirst(count)
         onChunk?(samples, start)
@@ -938,7 +994,7 @@ final class Capture {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         q.sync {
-            if live { emitPending() }
+            if live { emitPending(); overlap.removeAll() }
             file = nil
         }
     }
@@ -958,7 +1014,7 @@ final class Capture {
         engine.stop()
         var result: [URL] = []
         q.sync {
-            if live { emitPending() }
+            if live { emitPending(); overlap.removeAll() }
             file = nil
             result = parts
         }
@@ -1221,6 +1277,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func beginSession() {
+        guard !isRecording, !finishing, !busy else { return }
         stopPlay()
         captureStorageFailure = nil
         markList = []
@@ -1233,7 +1290,15 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         tickCount = 0
         battery = UIDevice.current.batteryLevel < 0 ? -1 : Int(UIDevice.current.batteryLevel * 100)
 
-        let id = Fmt.file.string(from: Date())
+        var startedAt = Date()
+        var id = Fmt.file.string(from: startedAt)
+        let files = FileManager.default
+        while [Store.wav(id), Store.txt(id), Store.json(id), Store.backupDir(id)].contains(where: {
+            files.fileExists(atPath: $0.path)
+        }) {
+            startedAt = startedAt.addingTimeInterval(1)
+            id = Fmt.file.string(from: startedAt)
+        }
         let dir = Store.backupDir(id)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -1426,12 +1491,13 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func settle(_ id: String, useLive: Bool, retry: Bool, partsCount: Int) {
         if useLive {
             let segs = liveSegs.sorted { $0.t < $1.t }
-            var m = Store.loadMeta(id)
-            m.segs = segs
-            m.model = liveSpeechBackend == .apple ? "apple-speech" : effectiveModel
-            m.live = true
-            Store.saveMeta(id, m)
-            try? Recorder.render(segs, ts: tsInTxt).write(to: Store.txt(id), atomically: true, encoding: .utf8)
+            let model = liveSpeechBackend == .apple ? "apple-speech" : effectiveModel
+            let failure = persistTranscriptionProgress(id, segments: segs, model: model, timestamps: tsInTxt)
+            if failure == nil {
+                var meta = Store.loadMeta(id)
+                meta.live = true
+                Store.saveMeta(id, meta)
+            }
             liveSegs = []
             liveActive = false
             finishing = false
@@ -1441,7 +1507,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             reload()
             status = captureStorageFailure.map { _ in "Запись сохранена частично: \\($0)" } ?? "Готово"
             captureStorageFailure = nil
-            notifyDone(id)
+            if failure == nil { notifyDone(id) }
             pump()
         } else {
             liveSegs = []
@@ -1525,7 +1591,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard self.liveStopFlag === flag else { return }
                 self.liveBacklog -= 1
                 guard !flag.value else { return }
-                self.liveSegs.append(contentsOf: segs)
+                let previous = self.liveSegs.suffix(2).map(\.s).joined(separator: " ")
+                if let first = segs.first {
+                    segs[0].s = TranscriptOverlap.removeRepeatedPrefix(previous: previous, next: first.s)
+                }
+                self.liveSegs.append(contentsOf: segs.filter { !$0.s.isEmpty })
                 self.updateLiveText()
                 if backend == .whisper { self.recordSpeed(spent / max(0.1, audioSeconds), modelID: modelID) }
             }
@@ -1895,6 +1965,10 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: Удаление и экспорт
 
     func delete(_ id: String) {
+        guard !finishing || sessionID != id else {
+            status = "Подожди, пока запись сохранится."
+            return
+        }
         Task { @MainActor in
             if LocalAIHub.shared.activeRecID == id { LocalAIHub.shared.stop() }
         }
@@ -2076,6 +2150,7 @@ struct LLMModelInfo: Identifiable {
     let urlString: String
 
     var url: URL { URL(string: urlString)! }
+    var isCompatible: Bool { id.hasPrefix("qwen25-") }
 }
 
 enum LLMModels {
@@ -2085,7 +2160,7 @@ enum LLMModels {
             title: "Qwen3 · 0.6B (размышление)",
             file: "Qwen3-0.6B-Q4_0.gguf",
             sizeMB: 429,
-            note: "Экспериментальная модель Qwen3 с переключаемым режимом размышления. Компактная, но уступает более крупным моделям по качеству.",
+            note: "Архитектура Qwen3 требует обновления llama.cpp. Уже скачанный файл можно удалить.",
             minRAMGB: 2.4,
             urlString: "https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf"
         ),
@@ -2149,18 +2224,31 @@ final class LLMModelStore: NSObject, ObservableObject, URLSessionDownloadDelegat
     }
 
     func path(for id: String) -> String? {
-        let m = LLMModels.info(id)
-        let p = dir.appendingPathComponent(m.file).path
-        return FileManager.default.fileExists(atPath: p) ? p : nil
+        guard let model = LLMModels.all.first(where: { $0.id == id }), model.isCompatible else { return nil }
+        let file = dir.appendingPathComponent(model.file)
+        return FileManager.default.fileExists(atPath: file.path) ? file.path : nil
     }
 
     func refresh() {
-        installed = Set(LLMModels.all.filter { path(for: $0.id) != nil }.map { $0.id })
+        installed = Set(LLMModels.all.filter { model in
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent(model.file).path)
+        }.map(\.id))
     }
 
     func download(_ m: LLMModelInfo) {
         guard downloadingID == nil else { return }
         error = nil
+        guard m.isCompatible else {
+            error = "Эта модель требует обновления локального движка."
+            return
+        }
+        let free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+        let needed = Int64(m.sizeMB + 300) * 1_048_576
+        if let free, free < needed {
+            error = "Недостаточно места. Освободи примерно \(Fmt.bytes(needed - free)) и повтори скачивание."
+            return
+        }
         progress = 0
         downloadingID = m.id
         let t = session.downloadTask(with: m.url)
@@ -2395,7 +2483,7 @@ final class LocalAIHub: ObservableObject {
     }
 
     var hasInstalledModel: Bool {
-        !LLMModelStore.shared.installed.isEmpty
+        resolvedModelID != nil
     }
 
     var resolvedModelID: String? {
@@ -3293,6 +3381,7 @@ struct RecorderView: View {
     @ObservedObject private var notes = NotebookStore.shared
     @ObservedObject private var chats = AIChatStore.shared
     @State private var focused = false
+    @SceneStorage("workspace.sidebarHidden") private var sidebarHidden = false
     @State private var studyLabSelected = false
     @State private var studyOpen = false
 
@@ -3471,6 +3560,13 @@ struct RecorderView: View {
                 Text(section.rawValue).font(Theme.serif(18, .bold))
             }
             Spacer()
+            if layout.width >= 960 && !focused {
+                Button {
+                    withAnimation(motion.panel) { sidebarHidden.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                }.accessibilityLabel(sidebarHidden ? "Показать боковое меню" : "Скрыть боковое меню")
+            }
             if !layout.compact && hasDetail {
                 Button { withAnimation(motion.panel) { focused.toggle() } } label: {
                     Label(focused ? "Вернуть панели" : "Фокус", systemImage: focused ? "sidebar.left" : "arrow.up.left.and.arrow.down.right")
@@ -3513,7 +3609,7 @@ struct RecorderView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            workspace(WorkspaceLayout(width: proxy.size.width, detail: hasDetail, focus: focused && hasDetail && proxy.size.width >= 600))
+            workspace(WorkspaceLayout(width: proxy.size.width, detail: hasDetail, focus: focused && hasDetail && proxy.size.width >= 600, sidebarHidden: sidebarHidden))
         }
          .onAppear {
             if !started {
@@ -4846,6 +4942,7 @@ struct SettingsView: View {
     @AppStorage("lowBatStop") private var lowBatStop = true
     @AppStorage("autoStart") private var autoStart = false
     @AppStorage("theme") private var theme = 0
+    @AppStorage("appFont") private var appFont = 0
     @AppStorage("accentColor") private var accentColor = 0
     @AppStorage("textSize") private var textSize = 18
     @AppStorage("compactRows") private var compactRows = false
@@ -5189,7 +5286,7 @@ struct SettingsView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            if llmStore.installed.contains(m.id) {
+            if llmStore.path(for: m.id) != nil {
                 llmModelID = m.id
             }
         }
@@ -5207,6 +5304,8 @@ struct SettingsView: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
+        } else if !m.isCompatible {
+            Text("Нужен новый движок").font(.caption).foregroundStyle(Theme.muted)
         } else {
             Button("Скачать") { llmStore.download(m) }
                 .buttonStyle(.borderless)
@@ -5369,11 +5468,15 @@ struct SettingsView: View {
     private var appearanceSection: some View {
         Section(header: Text("Внешний вид")) {
             Picker("Тема", selection: $theme) {
-                Text("Системная").tag(0)
-                Text("Светлая").tag(1)
-                Text("Тёмная").tag(2)
+                ForEach(AppAppearance.allCases, id: \.rawValue) { appearance in
+                    Text(appearance.title).tag(appearance.rawValue)
+                }
             }
-            .pickerStyle(.segmented)
+            Picker("Шрифт", selection: $appFont) {
+                Text("PT Serif").tag(0)
+                Text("Системный").tag(1)
+                Text("Системный с засечками").tag(2)
+            }
             Picker("Цвет акцента", selection: $accentColor) {
                 Text("Синий").tag(0)
                 Text("Оливковый").tag(1)

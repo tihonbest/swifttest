@@ -4,7 +4,7 @@ import WebKit
 @MainActor
 private final class BrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKDownloadDelegate, Identifiable {
     let id = UUID()
-    let webView = WKWebView()
+    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     @Published var address = ""
     @Published var title = "Новая вкладка"
     @Published var loading = false
