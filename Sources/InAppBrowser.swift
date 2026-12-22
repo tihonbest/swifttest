@@ -144,6 +144,7 @@ struct InAppBrowser: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let historyStorage = $historyData
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     if !full {
@@ -199,7 +200,8 @@ struct InAppBrowser: View {
                     }
                     BrowserPage(tab: current, full: $full) { url in
                         let address = url.absoluteString
-                        historyData = ([address] + history.filter { $0 != address }).prefix(100).joined(separator: "\n")
+                        let previous = historyStorage.wrappedValue.split(separator: "\n").map(String.init)
+                        historyStorage.wrappedValue = ([address] + previous.filter { $0 != address }).prefix(100).joined(separator: "\n")
                     } toggleBookmark: { url in
                         let address = url.absoluteString
                         let updated = bookmarks.contains(address) ? bookmarks.filter { $0 != address } : [address] + bookmarks

@@ -635,6 +635,7 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
 enum EngineError: LocalizedError {
     case noModel
     case loadFailed
+    case transcriptionFailed
 
     var errorDescription: String? {
         switch self {
@@ -642,6 +643,8 @@ enum EngineError: LocalizedError {
             return "Модель распознавания ещё не загружена. Откройте настройки и скачайте подходящий вариант."
         case .loadFailed:
             return "Не удалось открыть модель распознавания. Попробуйте скачать её заново."
+        case .transcriptionFailed:
+            return "Whisper не обработал фрагмент. Попробуй другую модель или повтори расшифровку."
         }
     }
 }
@@ -662,10 +665,11 @@ final class WhisperEngine {
         loadedPath = path
     }
 
-    func transcribe(samples: [Float], language: String, offset: Double, threads: Int) -> [Seg] {
-        guard let engine = engine, !samples.isEmpty else { return [] }
+    func transcribe(samples: [Float], language: String, offset: Double, threads: Int) throws -> [Seg] {
+        guard let engine else { throw EngineError.loadFailed }
+        guard !samples.isEmpty else { return [] }
 
-        let rows = samples.withUnsafeBufferPointer { buffer -> [[String: Any]] in
+        let rows = samples.withUnsafeBufferPointer { buffer -> [[String: Any]]? in
             guard let baseAddress = buffer.baseAddress else { return [] }
             return engine.transcribeSamples(
                 baseAddress,
@@ -675,6 +679,7 @@ final class WhisperEngine {
             )
         }
 
+        guard let rows else { throw EngineError.transcriptionFailed }
         return rows.compactMap { row in
             guard
                 let text = row["text"] as? String,
@@ -929,7 +934,7 @@ final class Capture {
         do {
             try f.write(from: out)
         } catch {
-            reportStorageError("Не удалось сохранить аудио: \\(error.localizedDescription)")
+            reportStorageError("Не удалось сохранить аудио: \(error.localizedDescription)")
             return
         }
         framesInPart += n
@@ -956,7 +961,7 @@ final class Capture {
             do {
                 try openPart()
             } catch {
-                reportStorageError("Не удалось создать следующую часть записи: \\(error.localizedDescription)")
+                reportStorageError("Не удалось создать следующую часть записи: \(error.localizedDescription)")
             }
         }
     }
@@ -1422,7 +1427,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if parts.isEmpty {
             try? FileManager.default.removeItem(at: dir)
             liveActive = false
-            status = captureStorageFailure.map { message in "Запись не сохранена: \\($0)" } ?? "Запись пустая"
+            status = captureStorageFailure.map { message in "Запись не сохранена: \(message)" } ?? "Запись пустая"
             captureStorageFailure = nil
             return
         }
@@ -1471,7 +1476,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             finishing = false
             liveActive = false
             let mergeMessage = "Не удалось склеить части. Они сохранены как резервные и восстановятся при следующем запуске"
-            status = captureStorageFailure.map { message in "\\(mergeMessage). Ошибка записи: \\($0)" } ?? mergeMessage
+            status = captureStorageFailure.map { message in "\(mergeMessage). Ошибка записи: \(message)" } ?? mergeMessage
             captureStorageFailure = nil
             return
         }
@@ -1505,7 +1510,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 try? FileManager.default.removeItem(at: Store.backupDir(id))
             }
             reload()
-            status = captureStorageFailure.map { message in "Запись сохранена частично: \\($0)" } ?? "Готово"
+            status = failure ?? captureStorageFailure.map { message in "Запись сохранена частично: \(message)" } ?? "Готово"
             captureStorageFailure = nil
             if failure == nil { notifyDone(id) }
             pump()
@@ -1519,7 +1524,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if autoTranscribe || retry { enqueueOnly(id) }
             reload()
             if queue.isEmpty {
-                status = captureStorageFailure.map { message in "Запись сохранена частично: \\($0)" } ?? "Запись сохранена"
+                status = captureStorageFailure.map { message in "Запись сохранена частично: \(message)" } ?? "Запись сохранена"
                 captureStorageFailure = nil
             } else {
                 pump()
@@ -1576,7 +1581,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                                           cancelled: { flag.value })
                 } else if let path {
                     try self.engine.load(path: path)
-                    segs = self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
+                    segs = try self.engine.transcribe(samples: samples, language: lang, offset: start, threads: th)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -1782,7 +1787,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioPlayerDelegate {
                             part = try AppleLocalSpeech.transcribe(samples, language: lang, offset: offset,
                                                                    cancelled: { self.isTranscriptionCancelled(id) })
                         } else {
-                            part = self.engine.transcribe(samples: samples, language: lang, offset: offset, threads: th)
+                            part = try self.engine.transcribe(samples: samples, language: lang, offset: offset, threads: th)
                         }
                         if self.isTranscriptionCancelled(id) {
                             finished = true
@@ -4139,7 +4144,7 @@ struct DetailView: View {
                             if !item.text.isEmpty {
                                 Picker("Раздел", selection: $activeTab) {
                                     Text("Расшифровка").tag(0)
-                                    Text(item.meta.aiArtifacts.isEmpty ? "ИИ-разбор" : "ИИ-разбор (\\(item.meta.aiArtifacts.count))").tag(1)
+                                    Text(item.meta.aiArtifacts.isEmpty ? "ИИ-разбор" : "ИИ-разбор (\(item.meta.aiArtifacts.count))").tag(1)
                                 }
                                 .pickerStyle(.segmented)
                             }

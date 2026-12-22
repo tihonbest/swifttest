@@ -28,7 +28,7 @@
     }
 }
 
-- (NSArray<NSDictionary<NSString *, id> *> *)transcribeSamples:(const float *)samples
+- (nullable NSArray<NSDictionary<NSString *, id> *> *)transcribeSamples:(const float *)samples
                                                          count:(int32_t)count
                                                       language:(NSString *)language
                                                        threads:(NSInteger)threads {
@@ -48,7 +48,7 @@
 
     const int result = whisper_full(_context, params, samples, count);
     if (result != 0) {
-        return @[];
+        return nil;
     }
 
     const int segments = whisper_full_n_segments(_context);
