@@ -504,13 +504,16 @@ struct BookReaderView: View {
     @State private var preview: Double?
 
     let onClose: (() -> Void)?
-    init(book: LibraryBook, onClose: (() -> Void)? = nil) {
+    let onFocus: ((Bool) -> Void)?
+    init(book: LibraryBook, onClose: (() -> Void)? = nil, onFocus: ((Bool) -> Void)? = nil) {
+        self.onFocus = onFocus
         self.onClose = onClose
         self.book = book
         _currentPage = State(initialValue: min(max(0, book.lastPage), max(0, book.pageCount - 1)))
     }
     @State private var showBookmarks = false
     @State private var showStudyPanel = false
+    @State private var studyPage = 0
 
     private var isBookmarked: Bool { bookmarks.contains(currentPage) }
     private var bookmarks: [Int] {
@@ -521,7 +524,7 @@ struct BookReaderView: View {
         NavigationView {
             VStack(spacing: 0) {
                 GeometryReader { proxy in
-                    let wide = proxy.size.width >= 760
+                    let wide = proxy.size.width >= 720
                     let layout = wide ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
                     layout {
                         PDFBookView(url: store.fileURL(for: book), currentPage: $currentPage, layout: readerLayout,
@@ -531,18 +534,25 @@ struct BookReaderView: View {
                             .frame(width: writing && wide ? proxy.size.width * 0.47 : nil,
                                    height: writing && !wide ? proxy.size.height * 0.43 : nil)
                             .clipped()
-                        if writing {
+                        if showStudyPanel && wide && !focus {
+                            studyPanel.frame(width: min(380, proxy.size.width * 0.43))
+                                .transition(motion.entrance(from: .trailing))
+                        } else if writing {
                             BookMargin(book: book, index: currentPage).id(currentPage)
                                 .transition(motion.entrance(from: wide ? .trailing : .bottom))
                         }
                     }
+                    .sheet(isPresented: Binding(
+                        get: { showStudyPanel && !wide },
+                        set: { if !$0 && !wide { showStudyPanel = false } }
+                    )) { studyPanel }
                 }
                 if !focus { readerBar.transition(motion.entrance()) }
             }
             .background(Theme.bg)
             .overlay(alignment: .bottomTrailing) {
                 if focus {
-                    Button { withAnimation(motion.panel) { focus = false } } label: {
+                    Button { withAnimation(motion.panel) { focus = false; onFocus?(false) } } label: {
                         Image(systemName: "arrow.down.right.and.arrow.up.left").padding(14).background(.regularMaterial, in: Circle())
                     }.buttonStyle(ElasticPressStyle(prominent: true)).padding().accessibilityLabel("Вернуть панели")
                         .transition(motion.entrance())
@@ -575,20 +585,16 @@ struct BookReaderView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         quote = selection.quote()
-                        showStudyPanel = true
+                        studyPage = quote?.page ?? currentPage
+                        withAnimation(motion.panel) { showStudyPanel.toggle() }
                     } label: {
-                        Image(systemName: "text.book.closed")
+                        Label("ИИ", systemImage: "sparkles")
                     }
                     .accessibilityLabel("Заметки и ИИ по книге")
                 }
             }
             .onAppear {
                 store.updateProgress(book.id, page: currentPage, opened: true)
-            }
-            .sheet(isPresented: $showStudyPanel) {
-                BookStudyPanel(book: book, page: quote?.page ?? currentPage, excerpt: quote?.body) { target in
-                    if target >= 0 && target < book.pageCount { currentPage = target }
-                }
             }
             .onChange(of: currentPage) { page in
                 store.updateProgress(book.id, page: page)
@@ -603,10 +609,17 @@ struct BookReaderView: View {
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
+    private var studyPanel: some View {
+        BookStudyPanel(book: book, page: studyPage, excerpt: quote?.body, close: {
+            withAnimation(motion.panel) { showStudyPanel = false }
+        }) { target in
+            if target >= 0 && target < book.pageCount { currentPage = target }
+        }
+    }
     private var readerBar: some View {
         HStack(spacing: 12) {
             Menu {
-                Button { withAnimation(motion.panel) { writing = false; focus = true } } label: {
+                Button { withAnimation(motion.panel) { writing = false; showStudyPanel = false; focus = true; onFocus?(true) } } label: {
                     Label("Только книга", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Picker("Страницы", selection: $readerLayout) {

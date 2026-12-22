@@ -3403,7 +3403,7 @@ struct RecorderView: View {
             } else { overview }
         case .day: overview
         case .books:
-            if let book { BookReaderView(book: book, onClose: closeMaterial).id(book.id) }
+            if let book { BookReaderView(book: book, onClose: closeMaterial, onFocus: { focused = $0 }).id(book.id) }
             else { prompt("Выбери PDF или импортируй книгу") }
         case .notebooks:
             if let id = noteID { NotebookEditorView(notebookID: id, onClose: closeMaterial).id(id) }
@@ -3429,7 +3429,7 @@ struct RecorderView: View {
     private func controls(_ layout: WorkspaceLayout) -> some View {
         HStack(spacing: 16) {
             if layout.compact && hasDetail {
-                Button(action: closeMaterial) { Label("Назад", systemImage: "chevron.left").labelStyle(.iconOnly) }
+                Button(action: closeMaterial) { Label("Назад", systemImage: "chevron.left") }
             }
             if !layout.showsSidebar {
                 Menu {

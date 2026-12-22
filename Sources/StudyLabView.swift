@@ -345,31 +345,41 @@ final class StudyLabStore: ObservableObject {
         return folder.appendingPathComponent("materials.json")
     }
 
+    private var unreadable = false
+
     private init() { reload() }
 
     func reload() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let decoded = try? JSONDecoder().decode([StudyLabArtifact].self, from: data) else {
-            items = []
-            return
+        guard fileManager.fileExists(atPath: storageURL.path) else { return }
+        do {
+            items = try JSONDecoder().decode([StudyLabArtifact].self, from: Data(contentsOf: storageURL))
+                .sorted { $0.createdAt > $1.createdAt }
+            unreadable = false
+        } catch {
+            unreadable = true
         }
-        items = decoded.sorted { $0.createdAt > $1.createdAt }
     }
 
-    func save(_ item: StudyLabArtifact) {
-        items.removeAll { $0.id == item.id }
-        items.insert(item, at: 0)
-        persist()
+    @discardableResult
+    func save(_ item: StudyLabArtifact) -> Bool {
+        persist([item] + items.filter { $0.id != item.id })
     }
 
-    func delete(_ id: UUID) {
-        items.removeAll { $0.id == id }
-        persist()
+    @discardableResult
+    func delete(_ id: UUID) -> Bool {
+        persist(items.filter { $0.id != id })
     }
 
-    private func persist() {
-        guard let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: storageURL, options: .atomic)
+    private func persist(_ next: [StudyLabArtifact]) -> Bool {
+        guard !unreadable else { return false }
+        do {
+            let data = try JSONEncoder().encode(next)
+            try data.write(to: storageURL, options: .atomic)
+            items = next
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -394,6 +404,7 @@ struct StudyLabView: View {
     @State private var requestID = "study-" + UUID().uuidString
     @State private var selectedSourceID = ""
     @State private var selectedKind = "summary"
+    @State private var generatedKind = "summary"
     @State private var generatedTitle = ""
     @State private var generatedMarkdown = ""
     @State private var generatedSourceTitle = ""
@@ -695,7 +706,7 @@ struct StudyLabView: View {
                 .font(Theme.serif(21, .bold))
                 .foregroundColor(Theme.text)
 
-            if selectedKind == "cards" {
+            if generatedKind == "cards" {
                 let cards = StudyReviewParser.parse(generatedMarkdown)
                 if !cards.isEmpty {
                     Button("Начать экзамен") { exam = PracticeExam(cards: cards.shuffled()) }
@@ -714,19 +725,19 @@ struct StudyLabView: View {
                         id: generatedArtifactID ?? UUID(),
                         title: title.isEmpty ? "\(source.title) · \(kindTitle)" : title,
                         sourceTitle: generatedSourceTitle.isEmpty ? source.title : generatedSourceTitle,
-                        kind: selectedKind,
+                        kind: generatedKind,
                         markdown: generatedMarkdown,
                         sourceID: generatedSourceID
                     )
-                    generatedArtifactID = artifact.id
-                    saved.save(artifact)
+                    if saved.save(artifact) { generatedArtifactID = artifact.id }
+                    else { errorText = "Не удалось сохранить материал в учебном центре." }
                 } label: {
                     Label("Сохранить в лаборатории", systemImage: "bookmark")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
 
-                if selectedKind == "cards" && !StudyReviewParser.parse(generatedMarkdown).isEmpty {
+                if generatedKind == "cards" && !StudyReviewParser.parse(generatedMarkdown).isEmpty {
                     Button {
                         beginReview()
                     } label: {
@@ -762,6 +773,7 @@ struct StudyLabView: View {
                     generatedTitle = item.title
                     generatedSourceTitle = item.sourceTitle
                     selectedKind = item.kind
+                    generatedKind = item.kind
                     generatedMarkdown = item.markdown
                     generatedSourceID = item.sourceID
                     generatedArtifactID = item.id
@@ -826,8 +838,11 @@ struct StudyLabView: View {
             markdown: generatedMarkdown,
             sourceID: generatedSourceID
         )
+        guard saved.save(artifact) else {
+            errorText = "Не удалось сохранить карточки в учебном центре."
+            return
+        }
         generatedArtifactID = artifact.id
-        saved.save(artifact)
         reviewArtifact = artifact
     }
 
@@ -878,6 +893,7 @@ struct StudyLabView: View {
             }
 
             selectedKind = requested
+            generatedKind = requested
             generatedMarkdown = markdown
             generatedTitle = "\(source.title) · \(kindTitle)"
             generatedSourceTitle = source.title
