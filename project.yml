@@ -35,7 +35,10 @@ targets:
         CFBundleDisplayName: Рекордер
         CFBundleName: Рекордер
         CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "47"
+        CFBundleVersion: "48"
+        NSLocalNetworkUsageDescription: Доступ к домашней панели через локальную сеть или VPN
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

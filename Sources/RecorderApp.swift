@@ -3362,7 +3362,7 @@ struct RecorderView: View {
     }
 
     private enum WorkspaceSection: String, CaseIterable, Identifiable {
-        case day = "Мой день", recordings = "Записи", books = "Книги", notebooks = "Конспекты", chats = "ИИ", study = "Обучение", browser = "Браузер"
+        case day = "Мой день", recordings = "Записи", books = "Книги", notebooks = "Конспекты", chats = "ИИ", study = "Обучение", browser = "Браузер", home = "Дом"
         var id: String { rawValue }
         var icon: String {
             switch self {
@@ -3373,6 +3373,7 @@ struct RecorderView: View {
             case .chats: return "sparkles"
             case .study: return "graduationcap"
             case .browser: return "globe"
+            case .home: return "house"
             }
         }
     }
@@ -3400,7 +3401,7 @@ struct RecorderView: View {
         case .books: return book != nil
         case .notebooks: return noteID != nil
         case .chats: return chatID != nil
-        case .day, .browser: return true
+        case .day, .browser, .home: return true
         case .study: return studyOpen
         }
     }
@@ -3421,7 +3422,7 @@ struct RecorderView: View {
             case .chats: chatKey = ""
             case .recordings: selectedRecording = nil
             case .study: studyOpen = false
-            case .day, .browser: savedSection = WorkspaceSection.recordings.rawValue
+            case .day, .browser, .home: savedSection = WorkspaceSection.recordings.rawValue
             }
         }
     }
@@ -3500,7 +3501,7 @@ struct RecorderView: View {
             NotebookLibraryView(selection: noteKey) { noteKey = $0.uuidString }
         case .chats:
             NavigationStack { AIChatListView(selection: chatKey) { chatKey = $0.uuidString } }
-        case .day, .recordings, .browser:
+        case .day, .recordings, .browser, .home:
             NavigationStack { recordingsList }.id(section)
         case .study:
             NavigationStack {
@@ -3524,6 +3525,7 @@ struct RecorderView: View {
             } else { overview }
         case .day: overview
         case .browser: InAppBrowser()
+        case .home: HomeWorkspace(recorder: r)
         case .books:
             if let book { BookReaderView(book: book, onClose: closeMaterial, onFocus: { focused = $0 }).id(book.id) }
             else { prompt("Выбери PDF или импортируй книгу") }
@@ -3596,7 +3598,7 @@ struct RecorderView: View {
                     sidebar.frame(width: 180)
                     Divider()
                 }
-                if layout.showsList && section != .browser {
+                if layout.showsList && section != .browser && section != .home {
                     materialList.frame(width: layout.listWidth).clipped()
                     if layout.showsDetail { Divider() }
                 }
@@ -3699,6 +3701,7 @@ struct RecorderView: View {
             bottomNavigationItem(title: "Книги", symbol: "books.vertical", selected: section == .books) {
                 navigate(.books)
             }
+            bottomNavigationItem(title: "Дом", symbol: "house", selected: section == .home) { navigate(.home) }
             bottomNavigationItem(title: "ИИ", symbol: "sparkles", selected: section == .chats) {
                 navigate(.chats)
             }
