@@ -103,6 +103,9 @@ actor RecordingExchange {
         let encoder = JSONEncoder()
         let index = folder.appendingPathComponent("index.json")
         let indexExists = fm.fileExists(atPath: index.path)
+        if NSFileVersion.unresolvedConflictVersionsOfItem(at: index)?.isEmpty == false {
+            throw CocoaError(.fileWriteFileExists)
+        }
         if !indexExists, !(try fm.contentsOfDirectory(atPath: folder.path)).isEmpty {
             try? fm.startDownloadingUbiquitousItem(at: index)
             throw CocoaError(.fileReadUnknown)
@@ -138,6 +141,10 @@ actor RecordingExchange {
                 conflicts += 1
             }
             if exists && here != there {
+                if let there, there == previous, !Set(there.files.keys).isSubset(of: here.files.keys) {
+                    // A local removal must not erase another device’s audio or transcript.
+                    continue
+                }
                 for (ext, hash) in here.files {
                     let dest = folder.appendingPathComponent(hash + "." + ext)
                     if !fm.fileExists(atPath: dest.path) {
